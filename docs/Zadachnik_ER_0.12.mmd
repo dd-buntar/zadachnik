@@ -1,0 +1,198 @@
+erDiagram
+    User {
+        bigint id PK
+        text username
+        text email "NULL"
+        text first_name
+        text role
+        boolean must_change
+        boolean has_logged_in
+        boolean is_active
+        boolean is_staff
+        boolean is_superuser
+    }
+    Student {
+        bigint user_id PK, FK
+        bigint teacher_id FK
+        text initial
+        int grade
+    }
+    Topic {
+        bigint id PK
+        text name
+    }
+    Task {
+        bigint id PK
+        bigint owner_id FK "NULL"
+        bigint topic_id FK
+        int grade
+        text kind
+        text source
+        int difficulty
+        int max_points
+        jsonb content
+        jsonb key "NULL"
+    }
+    Asset {
+        bigint id PK
+        text storage_key
+        text media_type
+    }
+    TaskAsset {
+        bigint id PK
+        bigint task_id FK
+        bigint asset_id FK
+        text slot
+    }
+    Template {
+        bigint id PK
+        bigint owner_id FK "NULL"
+        text title
+        text description
+        text direction
+        text kind
+    }
+    TemplateItem {
+        bigint id PK
+        bigint template_id FK
+        bigint task_id FK
+        int position
+    }
+    Assignment {
+        bigint id PK
+        bigint student_id FK
+        bigint template_id FK "NULL"
+        bigint issue_id FK
+        jsonb header
+        timestamptz issued_at
+        text status
+        int attempt_limit "NULL"
+        boolean pages_required
+    }
+    Item {
+        bigint id PK
+        bigint assignment_id FK
+        bigint task_id FK "NULL"
+        int position
+        bigint topic_id FK
+        text kind
+        int max_points
+        jsonb snapshot
+        jsonb key "NULL"
+    }
+    ItemAsset {
+        bigint id PK
+        bigint item_id FK
+        bigint asset_id FK
+        text slot
+    }
+    Stage {
+        bigint id PK
+        bigint assignment_id FK
+        int number
+        bigint origin_id FK "NULL"
+        int pages_version
+    }
+    Deadline {
+        bigint id PK
+        bigint stage_id FK
+        int revision
+        date due_on "NULL"
+        timestamptz changed_at
+        bigint actor_id FK
+    }
+    Answer {
+        bigint id PK
+        bigint stage_id FK
+        bigint item_id FK
+        jsonb value "NULL"
+        text state
+        int version
+    }
+    Attempt {
+        bigint id PK
+        bigint answer_id FK
+        int ordinal
+        bigint operation_id FK
+        boolean correct
+    }
+    Page {
+        bigint id PK
+        bigint stage_id FK
+        int position
+        text storage_key
+        text media_type
+    }
+    Submission {
+        bigint id PK
+        bigint stage_id FK
+        bigint operation_id FK
+        timestamptz submitted_at
+    }
+    Operation {
+        bigint id PK
+        bigint actor_id FK
+        text kind
+        uuid request_id
+        text payload_hash
+        jsonb result
+    }
+    Review {
+        bigint id PK
+        bigint submission_id FK
+        int revision
+        bigint author_id FK "NULL"
+        text kind
+        int version
+        text general_note
+        timestamptz published_at "NULL"
+    }
+    Score {
+        bigint id PK
+        bigint review_id FK
+        bigint item_id FK
+        int awarded "NULL"
+        int possible
+        boolean reopen
+    }
+    PageNote {
+        bigint id PK
+        bigint review_id FK
+        bigint page_id FK
+        text body
+    }
+    User ||--o| Student : "user"
+    User ||--o{ Student : "teacher"
+    User |o--o{ Task : "owner"
+    Topic ||--o{ Task : "topic"
+    Task ||--o{ TaskAsset : "task"
+    Asset ||--o{ TaskAsset : "asset"
+    User |o--o{ Template : "owner"
+    Template ||--o{ TemplateItem : "template"
+    Task ||--o{ TemplateItem : "task"
+    Student ||--o{ Assignment : "student"
+    Template |o--o{ Assignment : "template"
+    Operation ||--o{ Assignment : "issue"
+    Assignment ||--o{ Item : "assignment"
+    Task |o--o{ Item : "task"
+    Topic ||--o{ Item : "topic"
+    Item ||--o{ ItemAsset : "item"
+    Asset ||--o{ ItemAsset : "asset"
+    Assignment ||--o{ Stage : "assignment"
+    Review |o--o| Stage : "origin"
+    Stage ||--o{ Deadline : "stage"
+    User ||--o{ Deadline : "actor"
+    Stage ||--o{ Answer : "stage"
+    Item ||--o{ Answer : "item"
+    Answer ||--o{ Attempt : "answer"
+    Operation ||--o{ Attempt : "operation"
+    Stage ||--o{ Page : "stage"
+    Stage ||--o| Submission : "stage"
+    Operation ||--o| Submission : "operation"
+    Submission ||--o{ Review : "submission"
+    User |o--o{ Review : "author"
+    Review ||--o{ Score : "review"
+    Item ||--o{ Score : "item"
+    Review ||--o{ PageNote : "review"
+    Page ||--o{ PageNote : "page"
+    User ||--o{ Operation : "actor"
