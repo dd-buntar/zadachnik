@@ -159,6 +159,10 @@ class Student(models.Model):
 
     objects = StudentQuerySet.as_manager()
 
+    @property
+    def direction(self):
+        return {9: "ОГЭ", 11: "ЕГЭ"}.get(self.grade, "")
+
     class Meta:
         # Django использует базовый менеджер, в частности, в students.add(bulk=True).
         base_manager_name = "objects"

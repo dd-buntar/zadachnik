@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Новый ученик — Задачник.{% endblock %}
+{% block content %}
+  <section class="card">
+    <h1>Новый ученик</h1>
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="form_token" value="{{ form_token }}">
+      {% if form.non_field_errors %}<div class="errors">{{ form.non_field_errors }}</div>{% endif %}
+      <div class="field">
+        <label for="{{ form.first_name.id_for_label }}">{{ form.first_name.label }}</label>
+        {{ form.first_name }}
+        {% for error in form.first_name.errors %}<div class="error">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="field">
+        <label for="{{ form.initial.id_for_label }}">{{ form.initial.label }}</label>
+        {{ form.initial }}
+        {% for error in form.initial.errors %}<div class="error">{{ error }}</div>{% endfor %}
+      </div>
+      <div class="field">
+        <label for="{{ form.grade.id_for_label }}">{{ form.grade.label }}</label>
+        {{ form.grade }}
+        {% for error in form.grade.errors %}<div class="error">{{ error }}</div>{% endfor %}
+      </div>
+      <button type="submit" class="button">Создать ученика</button>
+    </form>
+    <p class="muted"><a href="{% url 'accounts:student_list' %}">Вернуться к списку</a></p>
+  </section>
+{% endblock %}

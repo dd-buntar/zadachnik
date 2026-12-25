@@ -6,7 +6,7 @@
 
 ## Состояние проекта
 
-Подготовлены каркас Django (`config`, `accounts`, `bank`, `work`, `reviews`), модели учётных записей и первая миграция `accounts`. Пользовательские кабинеты и учебные функции ещё не реализованы.
+Подготовлены каркас Django, модели учётных записей и первая миграция `accounts`. Учитель может зарегистрироваться, войти и создать ученика. Вход ученика, смена и сброс пароля, а также учебные функции ещё не реализованы.
 
 ## Воспроизведение окружения Python (Windows)
 
@@ -51,7 +51,16 @@ Remove-Variable dbPassword
 .\.venv\Scripts\python.exe manage.py migrate --plan
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py createsuperuser
+```
+
+Для локальной проверки страниц со стилями явно включите отладку перед запуском. По умолчанию `DEBUG=False`; в этом режиме обычный `runserver` не раздаёт статику.
+
+```powershell
+.\.venv\Scripts\python.exe manage.py findstatic accounts/app.css
+$env:DJANGO_DEBUG = '1'
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
+
+После остановки сервера удалите переменную из текущего сеанса (`Remove-Item Env:DJANGO_DEBUG`). Для удаления просроченных сеансов и записей одноразовых форм используйте `.\.venv\Scripts\python.exe manage.py clearsessions`.
 
 Служебная панель доступна по `http://127.0.0.1:8000/admin/`. В ней пока нет предметных моделей. Пользовательские файлы предусмотрены в `private_media/`, вне `static/`. Публичный маршрут для них не настроен.

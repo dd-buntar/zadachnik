@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Мои ученики — Задачник.{% endblock %}
+{% block content %}
+  <div class="page-heading">
+    <h1>Мои ученики</h1>
+    <a class="button" href="{% url 'accounts:student_create' %}">Добавить ученика</a>
+  </div>
+  {% if students %}
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Ученик</th>
+            <th>Класс</th>
+            <th>Направление</th>
+            <th>Логин</th>
+            <th>Первый вход</th>
+            <th>Пароль</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for student in students %}
+            <tr>
+              <td>{{ student.user.first_name }} {{ student.initial }}.</td>
+              <td>{{ student.grade }}</td>
+              <td>{{ student.direction }}</td>
+              <td><code>{{ student.user.username }}</code></td>
+              <td>{% if student.user.has_logged_in %}Да{% else %}Нет{% endif %}</td>
+              <td>{% if student.user.must_change %}Требуется смена{% else %}Постоянный{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="muted">У вас пока нет учеников.</p>
+  {% endif %}
+{% endblock %}
