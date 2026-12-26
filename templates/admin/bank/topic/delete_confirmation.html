@@ -1,0 +1,6 @@
+{% extends "admin/delete_confirmation.html" %}
+
+{% block delete_protected %}
+  <p>{{ protected.0 }}</p>
+  <a href="{% url 'admin:bank_topic_changelist' %}">К списку тем</a>
+{% endblock %}

@@ -1,11 +1,17 @@
 from django.contrib.admin import AdminSite
 
-from .models import User
+from .access import AccessAction, AccessDenied, require_access
 
 
 class ZadachnikAdminSite(AdminSite):
     def has_permission(self, request):
-        return super().has_permission(request) and request.user.role == User.Role.ADMIN
+        if not super().has_permission(request):
+            return False
+        try:
+            require_access(request.user, AccessAction.ADMIN_SITE)
+        except AccessDenied:
+            return False
+        return True
 
 
 admin_site = ZadachnikAdminSite()
