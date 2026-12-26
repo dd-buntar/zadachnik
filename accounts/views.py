@@ -1,17 +1,21 @@
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, update_session_auth_hash
+from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.views import redirect_to_login
+from django.contrib.sessions.backends.db import SessionStore
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_POST, require_http_methods, require_safe
 
 from .access import AccessAction, AccessDenied, AccessReason, require_access
-from .forms import StudentCreateForm, TeacherLoginForm, TeacherRegistrationForm
+from .authentication import PASSWORD_CHANGE_SESSION_KEY, start_student_session
+from .forms import StudentCreateForm, StudentLoginForm, TeacherLoginForm, TeacherRegistrationForm
 from .idempotency import FormTokenResult, consume_form_token, issue_form_token
 from .models import UserRole
 from .services import (
@@ -19,6 +23,16 @@ from .services import (
     create_student,
     list_teacher_students,
     register_teacher,
+    require_password_change_session,
+    reset_student_password,
+    set_student_password,
+)
+from .sessions import (
+    finish_rotated_session,
+    keep_session_cookie_unchanged,
+    lock_incoming_session,
+    logout_browser_session,
+    remember_password_rotation,
 )
 
 
@@ -27,6 +41,8 @@ def home(request):
     if request.user.is_authenticated:
         if request.user.role == UserRole.TEACHER:
             return redirect("accounts:student_list")
+        if request.user.role == UserRole.STUDENT:
+            return redirect("accounts:student_home")
         if request.user.role == UserRole.ADMIN and request.user.is_staff:
             return redirect("admin:index")
     return redirect("accounts:login")
@@ -57,15 +73,26 @@ def register_view(request):
 
 @require_http_methods(["GET", "HEAD", "POST"])
 @sensitive_post_parameters("password")
-@sensitive_variables("form")
+@sensitive_variables()
 def login_view(request):
     next_url = (request.POST.get("next") or request.GET.get("next") or "").strip()
     if not next_url.startswith(("/", "http://", "https://")) or not url_has_allowed_host_and_scheme(
         next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
     ):
         next_url = ""
-    if request.method == "POST":
-        form = TeacherLoginForm(request, data=request.POST)
+    data = request.POST if request.method == "POST" else None
+    student_mode = (request.POST.get("mode") or request.GET.get("mode")) == "student"
+    if student_mode:
+        form = StudentLoginForm(data)
+        if form.is_valid():
+            user = start_student_session(request, **form.cleaned_data)
+            if user is not None:
+                if user.must_change:
+                    return redirect("accounts:change_password")
+                return redirect("accounts:student_home")
+            form.add_error(None, "Неверный логин или пароль.")
+    else:
+        form = TeacherLoginForm(request, data=data)
         if form.is_valid():
             user = form.user
             user.has_logged_in = True
@@ -74,18 +101,19 @@ def login_view(request):
             if next_url:
                 return HttpResponseRedirect(next_url)
             return redirect("accounts:student_list")
-    else:
-        form = TeacherLoginForm(request)
-    return render(request, "accounts/login.html", {"form": form, "next": next_url})
+    return render(request, "accounts/login.html", {
+        "form": form, "next": next_url, "student_mode": student_mode,
+    })
 
 
 @require_POST
 def logout_view(request):
-    logout(request)
-    return redirect("accounts:login")
+    return logout_browser_session(request, redirect("accounts:login"))
 
 
 def _access_denied_response(request, exc):
+    if exc.reason is AccessReason.SESSION_ENDED:
+        return keep_session_cookie_unchanged(redirect_to_login(request.get_full_path(), settings.LOGIN_URL))
     if exc.reason is AccessReason.AUTHENTICATION_REQUIRED:
         return redirect_to_login(request.get_full_path(), settings.LOGIN_URL)
     if exc.reason is AccessReason.OBJECT_NOT_FOUND:
@@ -146,9 +174,12 @@ def student_create_view(request):
 
     try:
         with transaction.atomic():
+            session_record = lock_incoming_session(request)
             result = consume_form_token(request, "student_create", token, payload=payload)
             if result is FormTokenResult.CONSUMED:
-                credentials = create_student(teacher=access.user, **payload)
+                credentials = create_student(teacher=access.user, session_record=session_record, **payload)
+                if session_record.expire_date <= timezone.now():
+                    raise AccessDenied(AccessReason.SESSION_ENDED)
                 return _private_response(
                     render(request, "accounts/credentials.html", {"credentials": credentials}),
                 )
@@ -173,3 +204,70 @@ def student_create_view(request):
 
     form.add_error(None, "Форма недействительна или устарела. Проверьте данные и отправьте её снова.")
     return _render_student_create(request, form, new_token)
+
+
+@require_safe
+def student_home_view(request):
+    access, denied = _require_http_access(request, AccessAction.STUDENT_CABINET)
+    if denied:
+        return denied
+    return render(request, "accounts/student_home.html", {"student": access.student})
+
+
+@require_http_methods(["GET", "HEAD", "POST"])
+@sensitive_post_parameters()
+@sensitive_variables()
+def change_password_view(request):
+    try:
+        if request.method == "POST":
+            with transaction.atomic():
+                record = lock_incoming_session(request)
+                form, user = set_student_password(request.user, record.get_decoded(), request.POST)
+                if user is not None:
+                    session = SessionStore(session_key=record.pk)
+                    grant = session.get(PASSWORD_CHANGE_SESSION_KEY)
+                    now = timezone.now()
+                    if not grant or record.expire_date <= now or now.timestamp() >= grant["deadline"]:
+                        raise AccessDenied(AccessReason.SESSION_ENDED)
+                    session.pop(PASSWORD_CHANGE_SESSION_KEY)
+                    session.set_expiry(None)
+                    request.session = session
+                    update_session_auth_hash(request, user)
+                    remember_password_rotation(record.pk, request.session.session_key)
+                    return finish_rotated_session(request, redirect("accounts:student_home"))
+        else:
+            require_password_change_session(request.user, request.session)
+            form = SetPasswordForm(request.user)
+    except AccessDenied as exc:
+        return _access_denied_response(request, exc)
+    return _private_response(render(request, "accounts/password_change.html", {"form": form}))
+
+
+@require_http_methods(["GET", "POST"])
+@sensitive_post_parameters()
+@sensitive_variables()
+def reset_password_view(request, student_id):
+    access, denied = _require_http_access(request, AccessAction.MANAGE_STUDENTS, student_id)
+    if denied:
+        return denied
+    purpose = f"student_password_reset:{student_id}"
+    if request.method == "POST":
+        try:
+            with transaction.atomic():
+                session_record = lock_incoming_session(request)
+                result = consume_form_token(request, purpose, request.POST.get("form_token", ""), payload={})
+                if result is FormTokenResult.CONSUMED:
+                    credentials = reset_student_password(access.user, student_id, session_record)
+                    return _private_response(render(request, "accounts/credentials.html", {
+                        "credentials": credentials, "password_reset": True,
+                    }))
+        except AccessDenied as exc:
+            return _access_denied_response(request, exc)
+        if result is FormTokenResult.ALREADY_USED:
+            messages.info(request, "Эта форма сброса уже была обработана.")
+            return redirect("accounts:student_list")
+        messages.error(request, "Форма устарела. Подтвердите сброс ещё раз.")
+
+    return _private_response(render(request, "accounts/password_reset_confirm.html", {
+        "student": access.student, "form_token": issue_form_token(request, purpose),
+    }))

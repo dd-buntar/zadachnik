@@ -94,6 +94,17 @@ class TeacherLoginForm(forms.Form):
         return cleaned_data
 
 
+class StudentLoginForm(forms.Form):
+    username = forms.CharField(
+        label="Логин", max_length=150,
+        widget=forms.TextInput(attrs={"autocomplete": "username"}),
+    )
+    password = forms.CharField(
+        label="Пароль", strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}),
+    )
+
+
 class StudentCreateForm(forms.Form):
     first_name = forms.CharField(
         label="Имя",

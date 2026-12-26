@@ -10,4 +10,7 @@ urlpatterns = [
     path("logout/", views.logout_view, name="logout"),
     path("students/", views.student_list_view, name="student_list"),
     path("students/create/", views.student_create_view, name="student_create"),
+    path("students/<int:student_id>/reset-password/", views.reset_password_view, name="password_reset"),
+    path("student/", views.student_home_view, name="student_home"),
+    path("change-password/", views.change_password_view, name="change_password"),
 ]

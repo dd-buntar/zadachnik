@@ -84,7 +84,9 @@ class UserTests(TestCase):
             User.objects.create_user("student", role=User.Role.STUDENT)
 
     def test_django_login_can_record_last_login(self):
+        teacher = User.objects.create_user("teacher", "teacher@example.org", role=User.Role.TEACHER)
         user = User.objects.create_user("student", password="fictional-password", role=User.Role.STUDENT)
+        Student.objects.create(user=user, teacher=teacher, initial="К", grade=9)
         self.assertTrue(self.client.login(username=user.username, password="fictional-password"))
         user.refresh_from_db()
         self.assertIsNotNone(user.last_login)

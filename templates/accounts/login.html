@@ -2,23 +2,30 @@
 {% block title %}Вход — Задачник.{% endblock %}
 {% block content %}
   <section class="card">
-    <h1>Вход учителя</h1>
+    <h1>{% if student_mode %}Вход ученика{% else %}Вход учителя{% endif %}</h1>
+    <p>
+      <a href="?mode=teacher{% if next %}&amp;next={{ next|urlencode }}{% endif %}">Я учитель</a>
+      ·
+      <a href="?mode=student{% if next %}&amp;next={{ next|urlencode }}{% endif %}">Я ученик</a>
+    </p>
     <form method="post" novalidate>
       {% csrf_token %}
+      <input type="hidden" name="mode" value="{% if student_mode %}student{% else %}teacher{% endif %}">
       {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
       {% if form.non_field_errors %}<div class="errors">{{ form.non_field_errors }}</div>{% endif %}
-      <div class="field">
-        <label for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
-        {{ form.email }}
-        {% for error in form.email.errors %}<div class="error">{{ error }}</div>{% endfor %}
-      </div>
-      <div class="field">
-        <label for="{{ form.password.id_for_label }}">{{ form.password.label }}</label>
-        {{ form.password }}
-        {% for error in form.password.errors %}<div class="error">{{ error }}</div>{% endfor %}
-      </div>
+      {% for field in form %}
+        <div class="field">
+          {{ field.label_tag }}
+          {{ field }}
+          {% for error in field.errors %}<div class="error">{{ error }}</div>{% endfor %}
+        </div>
+      {% endfor %}
       <button type="submit" class="button">Войти</button>
     </form>
-    <p class="muted">Нет учётной записи? <a href="{% url 'accounts:register' %}">Зарегистрироваться</a>.</p>
+    {% if student_mode %}
+      <p class="muted">Если временный пароль уже использован, а смену не удалось завершить, попросите учителя сбросить пароль.</p>
+    {% else %}
+      <p class="muted">Нет учётной записи? <a href="{% url 'accounts:register' %}">Зарегистрироваться</a>.</p>
+    {% endif %}
   </section>
 {% endblock %}

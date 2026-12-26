@@ -13,6 +13,7 @@ class AccessAction(StrEnum):
 
 class AccessReason(StrEnum):
     AUTHENTICATION_REQUIRED = "authentication_required"
+    SESSION_ENDED = "session_ended"
     ACCOUNT_INACTIVE = "account_inactive"
     UNKNOWN_ACTION = "unknown_action"
     ROLE_DENIED = "role_denied"
@@ -38,13 +39,22 @@ class AccessContext:
 _ACTION_ROLES = {
     AccessAction.MANAGE_STUDENTS: frozenset({UserRole.TEACHER}),
     AccessAction.STUDENT_CABINET: frozenset({UserRole.STUDENT}),
-    AccessAction.CHANGE_PASSWORD: frozenset({UserRole.TEACHER, UserRole.STUDENT}),
+    AccessAction.CHANGE_PASSWORD: frozenset({UserRole.STUDENT}),
     AccessAction.ADMIN_SITE: frozenset({UserRole.ADMIN}),
 }
 
 
 def require_access(user, action, student=None):
     """Вернуть подтверждённый контекст доступа либо поднять AccessDenied."""
+    return _require_access(user, action, student, lock_profile=False)
+
+
+def require_locked_access(user, action, student=None):
+    """Проверить допуск и заблокировать профиль после блокировки нужных User."""
+    return _require_access(user, action, student, lock_profile=True)
+
+
+def _require_access(user, action, student, *, lock_profile):
     if user is None or not getattr(user, "is_authenticated", False):
         raise AccessDenied(AccessReason.AUTHENTICATION_REQUIRED)
     if not getattr(user, "is_active", False):
@@ -70,15 +80,20 @@ def require_access(user, action, student=None):
     if getattr(user, "must_change", False) and action is not AccessAction.CHANGE_PASSWORD:
         raise AccessDenied(AccessReason.PASSWORD_CHANGE_REQUIRED)
 
+    profiles = Student.objects.select_related("user", "teacher")
+    if lock_profile:
+        profiles = profiles.select_for_update(of=("self",))
     profile = None
     if role == UserRole.STUDENT:
-        profile = Student.objects.select_related("user", "teacher").filter(user_id=user.pk).first()
+        profile = profiles.filter(user_id=user.pk).first()
         if profile is None:
             raise AccessDenied(AccessReason.PROFILE_REQUIRED)
         if student is not None and _student_id(student) != profile.pk:
             raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
     elif action is AccessAction.MANAGE_STUDENTS and student is not None:
-        profile = _owned_student(user, student)
+        profile = profiles.filter(pk=_student_id(student), teacher_id=user.pk).first()
+        if profile is None:
+            raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
 
     return AccessContext(user=user, role=role, action=action, student=profile)
 
@@ -93,15 +108,3 @@ def _student_id(student):
     if type(student_id) is not int or not 0 < student_id <= 2**63 - 1:
         raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
     return student_id
-
-
-def _owned_student(teacher, student):
-    student_id = _student_id(student)
-    profile = (
-        Student.objects.select_related("user", "teacher")
-        .filter(pk=student_id, teacher_id=teacher.pk)
-        .first()
-    )
-    if profile is None:
-        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
-    return profile

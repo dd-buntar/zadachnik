@@ -60,6 +60,19 @@ class AccountErrorReportingTests(TestCase):
                     with self.subTest(value_index=value_index):
                         self.assertFalse(value in report, "Отчёт содержит конфиденциальные данные.")
 
+    def test_passwords_are_hidden_when_middleware_cannot_load_user(self):
+        routes = (
+            ("accounts:login", ("password",)),
+            ("accounts:register", ("password1", "password2")),
+            ("accounts:change_password", ("new_password1", "new_password2")),
+        )
+        for route, fields in routes:
+            with self.subTest(route=route):
+                data = {field: token_urlsafe(16) for field in fields}
+                with patch("django.contrib.auth.middleware.get_user", side_effect=RuntimeError(self.failure)):
+                    response = self.client.post(reverse(route), data)
+                self.assert_error_report_omits(response, *data.values())
+
     def test_registration_passwords_are_hidden_in_error_reports(self):
         password = "Fictional-Registration-Report-731!"
         with patch.object(User, "save", side_effect=RuntimeError(self.failure)):
@@ -142,3 +155,29 @@ class AccountErrorReportingTests(TestCase):
         self.assertFalse(temporary_password.encode() in duplicate.content, "Реквизиты показаны повторно.")
         self.assertEqual(User.objects.filter(role=User.Role.STUDENT).count(), 1)
         self.assertEqual(Student.objects.count(), 1)
+
+    def test_reset_credentials_are_hidden_if_response_constructor_fails(self):
+        teacher = User.objects.create_user("teacher", "teacher@example.org", role=User.Role.TEACHER)
+        student = User.objects.create_user("s12345678", role=User.Role.STUDENT)
+        Student.objects.create(user=student, teacher=teacher, initial="К", grade=9)
+        self.client.force_login(teacher)
+        url = reverse("accounts:password_reset", args=[student.pk])
+        token = self.client.get(url).context["form_token"]
+        temporary_password = token_urlsafe(9)
+        base_init = HttpResponseBase.__init__
+        failure = self.failure
+
+        def fail_in_constructor(response, *args, **kwargs):
+            if type(response) is HttpResponse:
+                raise RuntimeError(failure)
+            base_init(response, *args, **kwargs)
+
+        with patch("accounts.services.generate_temporary_password", return_value=temporary_password):
+            with patch.object(HttpResponseBase, "__init__", new=fail_in_constructor):
+                response = self.client.post(url, {"form_token": token})
+            self.assert_error_report_omits(response, temporary_password, token)
+            student.refresh_from_db()
+            self.assertFalse(student.must_change)
+            self.assertFalse(student.has_usable_password())
+            retry = self.client.post(url, {"form_token": token})
+        self.assertTemplateUsed(retry, "accounts/credentials.html")

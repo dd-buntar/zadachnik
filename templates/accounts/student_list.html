@@ -16,6 +16,7 @@
             <th>Логин</th>
             <th>Первый вход</th>
             <th>Пароль</th>
+            <th>Действия</th>
           </tr>
         </thead>
         <tbody>
@@ -27,6 +28,7 @@
               <td><code>{{ student.user.username }}</code></td>
               <td>{% if student.user.has_logged_in %}Да{% else %}Нет{% endif %}</td>
               <td>{% if student.user.must_change %}Требуется смена{% else %}Постоянный{% endif %}</td>
+              <td><a href="{% url 'accounts:password_reset' student.pk %}">Сбросить пароль</a></td>
             </tr>
           {% endfor %}
         </tbody>
