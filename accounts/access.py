@@ -9,6 +9,8 @@ class AccessAction(StrEnum):
     STUDENT_CABINET = "accounts.student.cabinet"
     CHANGE_PASSWORD = "accounts.password.change"
     ADMIN_SITE = "accounts.admin.site"
+    MANAGE_PRIVATE_TASKS = "bank.tasks.private.manage"
+    MANAGE_SHARED_TASKS = "bank.tasks.shared.manage"
 
 
 class AccessReason(StrEnum):
@@ -41,6 +43,8 @@ _ACTION_ROLES = {
     AccessAction.STUDENT_CABINET: frozenset({UserRole.STUDENT}),
     AccessAction.CHANGE_PASSWORD: frozenset({UserRole.STUDENT}),
     AccessAction.ADMIN_SITE: frozenset({UserRole.ADMIN}),
+    AccessAction.MANAGE_PRIVATE_TASKS: frozenset({UserRole.TEACHER}),
+    AccessAction.MANAGE_SHARED_TASKS: frozenset({UserRole.ADMIN}),
 }
 
 
@@ -52,6 +56,16 @@ def require_access(user, action, student=None):
 def require_locked_access(user, action, student=None):
     """Проверить допуск и заблокировать профиль после блокировки нужных User."""
     return _require_access(user, action, student, lock_profile=True)
+
+
+def require_access_for_update(user, action, student=None):
+    """Заблокировать строку пользователя и проверить актуальный допуск в транзакции."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        raise AccessDenied(AccessReason.AUTHENTICATION_REQUIRED)
+    locked_user = User.objects.select_for_update().filter(pk=user.pk).first()
+    if locked_user is None:
+        raise AccessDenied(AccessReason.AUTHENTICATION_REQUIRED)
+    return _require_access(locked_user, action, student, lock_profile=False)
 
 
 def _require_access(user, action, student, *, lock_profile):
@@ -74,7 +88,10 @@ def _require_access(user, action, student, *, lock_profile):
     ):
         raise AccessDenied(AccessReason.ROLE_DENIED)
 
-    if action is AccessAction.ADMIN_SITE and not getattr(user, "is_staff", False):
+    if (
+        action in (AccessAction.ADMIN_SITE, AccessAction.MANAGE_SHARED_TASKS)
+        and not getattr(user, "is_staff", False)
+    ):
         raise AccessDenied(AccessReason.ROLE_DENIED)
 
     if getattr(user, "must_change", False) and action is not AccessAction.CHANGE_PASSWORD:

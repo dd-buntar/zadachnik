@@ -1,0 +1,214 @@
+from collections.abc import Mapping
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+
+from accounts import AccessDenied, AccessReason, require_access_for_update
+
+from .asset_files import _remove_failed_uploads, _store_images
+from .models import Asset, Task, TaskAsset, Topic
+from .validators import (
+    ID_PATTERN,
+    validate_task_definition,
+    validate_task_metadata,
+)
+
+PRIVATE_TASK_ACTION = "bank.tasks.private.manage"
+SHARED_TASK_ACTION = "bank.tasks.shared.manage"
+
+
+def _lock_actor(actor):
+    role = getattr(actor, "role", None)
+    action = SHARED_TASK_ACTION if role == "admin" else PRIVATE_TASK_ACTION
+    return require_access_for_update(actor, action)
+
+
+def _lock_task(context, task_id):
+    if type(task_id) is not int or task_id <= 0:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    owner_id = context.user.pk if context.role == "teacher" else None
+    task = Task.objects.select_for_update().filter(pk=task_id, owner_id=owner_id).first()
+    if task is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    return task
+
+
+def _validate_topic(topic):
+    if not isinstance(topic, Topic) or topic.pk is None:
+        raise ValidationError({"topic": "Выберите сохранённую тему."})
+
+
+def _prepare_attachments(card, *, assets, images):
+    assets = {} if assets is None else assets
+    images = {} if images is None else images
+    if not isinstance(assets, Mapping) or not isinstance(images, Mapping):
+        raise ValidationError({"assets": "Иллюстрации должны быть переданы по меткам."})
+
+    errors = []
+    for slot in assets:
+        if not isinstance(slot, str) or ID_PATTERN.fullmatch(slot) is None:
+            errors.append(f"assets: недопустимая метка {slot!r}.")
+        asset = assets[slot]
+        if not isinstance(asset, Asset) or type(asset.pk) is not int or asset.pk <= 0:
+            errors.append(f"assets.{slot}: требуется сохранённая иллюстрация.")
+    for slot in images:
+        if not isinstance(slot, str) or ID_PATTERN.fullmatch(slot) is None:
+            errors.append(f"images: недопустимая метка {slot!r}.")
+    overlap = sorted(set(assets) & set(images), key=_slot_sort_key)
+    for slot in overlap:
+        errors.append(f"{slot}: иллюстрация указана одновременно как готовая и новая.")
+
+    provided = set(assets) | set(images)
+    missing = sorted(card.image_slots - provided, key=_slot_sort_key)
+    for slot in missing:
+        errors.append(f"{slot}: для метки изображения не передан файл или иллюстрация.")
+    extra = sorted(provided - card.image_slots, key=_slot_sort_key)
+    for slot in extra:
+        errors.append(f"{slot}: метка отсутствует в содержимом карточки.")
+    if errors:
+        raise ValidationError({"assets": errors})
+    return {slot: asset.pk for slot, asset in assets.items()}, dict(images)
+
+
+def _slot_sort_key(value):
+    return (isinstance(value, str), str(value))
+
+
+def _ensure_assets_accessible(assets, *, actor_id):
+    if not assets:
+        return
+    asset_ids = set(assets.values())
+    visible_ids = set(
+        TaskAsset.objects.select_for_update(of=("self",))
+        .filter(Q(task__owner__isnull=True) | Q(task__owner_id=actor_id), asset_id__in=asset_ids)
+        .order_by("pk").values_list("asset_id", flat=True)
+    )
+    if visible_ids != asset_ids:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+
+def _save_card(task, card, existing_assets, image_files, stored_keys):
+    expected = existing_assets | _store_images(image_files, stored_keys)
+    task._save_card()
+    links = TaskAsset.objects.filter(task=task)
+    retained = set()
+    for link in links.select_for_update().order_by("pk"):
+        if expected.get(link.slot) == link.asset_id:
+            retained.add(link.slot)
+        else:
+            link._unlink()
+    for slot in sorted(expected.keys() - retained):
+        TaskAsset(task=task, asset_id=expected[slot], slot=slot)._insert()
+    actual = dict(links.values_list("slot", "asset_id"))
+    if actual.keys() != card.image_slots or actual != expected:
+        raise ValidationError({"assets": "Иллюстрации не соответствуют содержимому карточки."})
+    return task
+
+
+def create_task(
+    *,
+    actor,
+    topic,
+    grade,
+    kind,
+    source,
+    difficulty,
+    max_points,
+    content,
+    key,
+    assets=None,
+    images=None,
+):
+    """Create a personal teacher card or a shared card of an administrator."""
+    metadata = validate_task_metadata(
+        kind=kind,
+        grade=grade,
+        source=source,
+        difficulty=difficulty,
+        max_points=max_points,
+    )
+    card = validate_task_definition(kind=kind, content=content, key=key)
+    _validate_topic(topic)
+    existing_assets, image_files = _prepare_attachments(
+        card, assets=assets, images=images
+    )
+
+    stored_keys = []
+    try:
+        with transaction.atomic():
+            context = _lock_actor(actor)
+            owner_id = context.user.pk if context.role == "teacher" else None
+            _ensure_assets_accessible(existing_assets, actor_id=context.user.pk)
+            task = Task(
+                owner_id=owner_id,
+                topic=topic,
+                grade=grade,
+                kind=kind,
+                source=metadata.source,
+                difficulty=difficulty,
+                max_points=max_points,
+                content=card.content,
+                key=card.key,
+            )
+            return _save_card(task, card, existing_assets, image_files, stored_keys)
+    except Exception:
+        _remove_failed_uploads(stored_keys)
+        raise
+
+
+def update_task(
+    *,
+    actor,
+    task_id,
+    topic,
+    grade,
+    kind,
+    source,
+    difficulty,
+    max_points,
+    content,
+    key,
+    assets=None,
+    images=None,
+):
+    """Replace the editable card content and exact asset links atomically."""
+    metadata = validate_task_metadata(
+        kind=kind,
+        grade=grade,
+        source=source,
+        difficulty=difficulty,
+        max_points=max_points,
+    )
+    card = validate_task_definition(kind=kind, content=content, key=key)
+    _validate_topic(topic)
+    existing_assets, image_files = _prepare_attachments(
+        card, assets=assets, images=images
+    )
+
+    stored_keys = []
+    try:
+        with transaction.atomic():
+            context = _lock_actor(actor)
+            task = _lock_task(context, task_id)
+            _ensure_assets_accessible(existing_assets, actor_id=context.user.pk)
+
+            task.topic = topic
+            task.grade = grade
+            task.kind = kind
+            task.source = metadata.source
+            task.difficulty = difficulty
+            task.max_points = max_points
+            task.content = card.content
+            task.key = card.key
+            return _save_card(task, card, existing_assets, image_files, stored_keys)
+    except Exception:
+        _remove_failed_uploads(stored_keys)
+        raise
+
+
+def delete_task(*, actor, task_id):
+    """Удалить доступную для изменения карточку вместе с её связями."""
+    with transaction.atomic():
+        task = _lock_task(_lock_actor(actor), task_id)
+        return task._delete_card()

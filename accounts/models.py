@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
 from django.core.exceptions import ValidationError
-from django.db import NotSupportedError, models, router, transaction
+from django.db import IntegrityError, NotSupportedError, models, router, transaction
 from django.db.models.functions import Lower
 
 
@@ -110,23 +110,36 @@ class User(AbstractUser):
                 update_fields=update_fields,
             )
 
-        with transaction.atomic(using=using):
-            previous_role = (
-                User.objects.using(using).select_for_update()
-                .filter(pk=self.pk).values_list("role", flat=True).first()
-            )
-            if previous_role is not None and previous_role != self.role:
-                profiles = Student.objects.using(using)
-                if profiles.filter(models.Q(user_id=self.pk) | models.Q(teacher_id=self.pk)).exists():
-                    raise ValidationError({"role": "Нельзя менять роль пользователя, связанного с учеником."})
-            if previous_role is None and not force_update and update_fields is None and not force_insert:
-                # Отсутствующую строку нельзя заблокировать: не перезаписываем
-                # пользователя, которого параллельно создали с тем же PK.
-                force_insert = True
-            return super().save(
-                force_insert=force_insert, force_update=force_update, using=using,
-                update_fields=update_fields,
-            )
+        try:
+            with transaction.atomic(using=using):
+                previous_role = (
+                    User.objects.using(using).select_for_update()
+                    .filter(pk=self.pk).values_list("role", flat=True).first()
+                )
+                if previous_role is not None and previous_role != self.role:
+                    profiles = Student.objects.using(using)
+                    if profiles.filter(models.Q(user_id=self.pk) | models.Q(teacher_id=self.pk)).exists():
+                        raise ValidationError({"role": "Нельзя менять роль пользователя, связанного с учеником."})
+                if previous_role is None and not force_update and update_fields is None and not force_insert:
+                    # Отсутствующую строку нельзя заблокировать: не перезаписываем
+                    # пользователя, которого параллельно создали с тем же PK.
+                    force_insert = True
+                return super().save(
+                    force_insert=force_insert, force_update=force_update, using=using,
+                    update_fields=update_fields,
+                )
+        except IntegrityError as exc:
+            if _constraint_name(exc) == "bank_task_owner_role_guard":
+                raise ValidationError(
+                    {"role": "Нельзя менять роль пользователя, имеющего учебные материалы."}
+                ) from None
+            raise
+
+
+def _constraint_name(exc):
+    cause = exc.__cause__
+    diagnostics = getattr(cause, "diag", None)
+    return getattr(diagnostics, "constraint_name", None)
 
 
 class StudentQuerySet(models.QuerySet):
