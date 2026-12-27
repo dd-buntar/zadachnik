@@ -26,12 +26,34 @@
     <div class="te-dialog-form" data-formula-form>
       <div class="te-dialog-head">
         <h2 id="te-dialog-title-{{ uid }}" data-dialog-title>Формула</h2>
+        <button type="button" class="te-quick te-close" data-formula-close aria-label="Закрыть">×</button>
       </div>
       <div class="te-dialog-body">
-        <label class="te-field">
+        <div class="te-math-tools">
+          <div class="te-modes" role="group" aria-label="Способ ввода">
+            <button type="button" data-visual-mode>Конструктор</button>
+            <button type="button" data-source-mode>LaTeX</button>
+          </div>
+          <div class="te-history" data-history>
+            <button type="button" class="te-quick" data-example>Пример с корнем</button>
+            <button type="button" class="te-quick te-undo" title="Отменить действие" aria-label="Отменить действие" data-undo>↶</button>
+            <button type="button" class="te-quick" data-clear>Очистить</button>
+          </div>
+        </div>
+        <div data-visual>
+          <div class="te-tabs" role="group" aria-label="Разделы конструктора" data-tabs></div>
+          <div class="te-palette" role="group" aria-label="Шаблоны и знаки" data-palette></div>
+          <div class="te-builder" data-builder></div>
+          <p class="te-focus-info" data-focus-info></p>
+        </div>
+        <label class="te-field" data-manual hidden>
           <span class="te-label">Запись LaTeX</span>
           <textarea class="te-source" data-formula-source rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Например, \frac{1}{2}"></textarea>
         </label>
+        <div class="te-manual-note" data-manual-note hidden>
+          Конструктор не может точно восстановить эту запись. Продолжайте правку в LaTeX или начните заново.
+          <button type="button" class="te-quick" data-restart>Начать заново в конструкторе</button>
+        </div>
         <p class="te-field-error" id="te-error-{{ uid }}" data-formula-error role="alert" hidden></p>
         <div class="te-preview-section">
           <span class="te-label">Результат</span>
@@ -39,8 +61,7 @@
             <span class="te-preview-empty" data-preview-empty>Введите формулу, чтобы увидеть результат.</span>
           </div>
         </div>
-        <fieldset class="te-placement">
-          <legend class="te-label">Расположение</legend>
+        <fieldset class="te-placement" aria-label="Расположение">
           <label><input type="radio" name="placement-{{ uid }}" value="inline" data-placement-inline checked> Внутри текста</label>
           <label><input type="radio" name="placement-{{ uid }}" value="display" data-placement-display> Отдельной строкой</label>
         </fieldset>

@@ -314,7 +314,7 @@
       }
     });
 
-    this.source.addEventListener("input", function () {
+    this.builder = window.ZadachnikFormula.builder(this.dialog, function () {
       self.updatePreview();
     });
     this.radioInline.addEventListener("change", function () {
@@ -331,7 +331,10 @@
         self.cancelFormula();
       });
     }
-    this.source.addEventListener("keydown", function (event) {
+    this.dialog.querySelector("[data-formula-close]").addEventListener("click", function () {
+      self.cancelFormula();
+    });
+    this.dialog.addEventListener("keydown", function (event) {
       if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
         event.preventDefault();
         self.confirmFormula();
@@ -928,24 +931,17 @@
   };
 
   BlockEditor.prototype.showFieldError = function (error) {
-    var detail = error && error.message ? error.message : "";
-    this.fieldError.textContent = detail
-      ? "Не удалось показать формулу. Проверьте запись LaTeX: " + detail
-      : "Не удалось показать формулу. Проверьте запись LaTeX.";
+    this.preview.replaceChildren();
+    this.setConfirmEnabled(false);
+    this.fieldError.textContent = error.message;
     this.fieldError.hidden = false;
-    this.source.setAttribute("aria-invalid", "true");
-    if (this.fieldError.id) {
-      this.source.setAttribute("aria-describedby", this.fieldError.id);
-    }
+    this.builder.markInvalid(error, this.fieldError.id);
   };
 
   BlockEditor.prototype.clearFieldError = function () {
     this.fieldError.hidden = true;
     this.fieldError.textContent = "";
-    this.source.removeAttribute("aria-invalid");
-    if (this.fieldError.id) {
-      this.source.removeAttribute("aria-describedby");
-    }
+    this.builder.markInvalid(null);
   };
 
   BlockEditor.prototype.setConfirmEnabled = function (enabled) {
@@ -957,13 +953,22 @@
   };
 
   BlockEditor.prototype.updatePreview = function () {
-    var latex = this.source.value;
+    var latex = this.builder.value;
     var display = this.radioDisplay.checked;
 
     if (latex.trim() === "") {
       this.clearFieldError();
       this.resetPreview();
       this.setConfirmEnabled(false);
+      return;
+    }
+    if (!isBlockString(latex) || latex.includes("\0")) {
+      this.showFieldError({ message: "Запись содержит недопустимые символы." });
+      return;
+    }
+    var issue = this.builder.error;
+    if (issue) {
+      this.showFieldError(issue);
       return;
     }
 
@@ -977,9 +982,7 @@
       }
       window.ZadachnikDisplay.renderFormula(latex, holder, display);
     } catch (error) {
-      this.preview.replaceChildren();
-      this.showFieldError(error);
-      this.setConfirmEnabled(false);
+      this.showFieldError({ message: "Не удалось показать формулу. Проверьте запись LaTeX: " + error.message });
       return;
     }
 
@@ -1005,13 +1008,7 @@
     } else {
       this.dialog.setAttribute("open", "");
     }
-    this.source.focus();
-    var length = this.source.value.length;
-    try {
-      this.source.setSelectionRange(length, length);
-    } catch (error) {
-      /* Some browsers restrict selection on hidden or unfocused elements. */
-    }
+    this.builder.focus();
     if (
       window.ZadachnikDisplay &&
       typeof window.ZadachnikDisplay.refit === "function"
@@ -1034,15 +1031,12 @@
 
     this.dialogTitle.textContent = "Новая формула";
     this.confirm.textContent = "Вставить формулу";
-    this.source.value = "";
     if (target) {
       this.radioInline.checked = true;
     } else {
       this.radioDisplay.checked = true;
     }
-    this.clearFieldError();
-    this.resetPreview();
-    this.updatePreview();
+    this.builder.open("");
     this.openDialog();
   };
 
@@ -1063,15 +1057,12 @@
     opener.focus();
     this.dialogTitle.textContent = "Изменить формулу";
     this.confirm.textContent = "Применить";
-    this.source.value = block.value;
     if (block.display) {
       this.radioDisplay.checked = true;
     } else {
       this.radioInline.checked = true;
     }
-    this.clearFieldError();
-    this.resetPreview();
-    this.updatePreview();
+    this.builder.open(block.value);
     this.openDialog();
   };
 
@@ -1083,7 +1074,7 @@
     } else {
       this.dialog.removeAttribute("open");
     }
-    this.source.value = "";
+    this.builder.close();
     this.clearFieldError();
     this.resetPreview();
     this.setConfirmEnabled(false);
@@ -1102,7 +1093,7 @@
     if (!state || this.confirm.disabled) {
       return;
     }
-    var latex = this.source.value;
+    var latex = this.builder.value;
     if (latex.trim() === "") {
       this.updatePreview();
       return;
@@ -1121,7 +1112,7 @@
       if (this.dialog.open) {
         this.dialog.close();
       }
-      this.source.value = "";
+      this.builder.close();
       this.pendingFocus = { type: "formula", id: block.id };
       this.render();
       return;
@@ -1136,7 +1127,7 @@
     if (this.dialog.open) {
       this.dialog.close();
     }
-    this.source.value = "";
+    this.builder.close();
     this.insertFormula(target, latex, display);
   };
 

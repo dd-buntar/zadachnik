@@ -2,6 +2,86 @@
   "use strict";
 
   var MATH_SELECTOR = "[data-task-math]";
+  var MAX_DEPTH = 16;
+  var MAX_SOURCE_LENGTH = 16384;
+  var DEPTH_ERROR = "Формула слишком глубоко вложена. Используйте не более " + MAX_DEPTH +
+    " уровней и разделите сложное выражение.";
+  var MACRO_CONTROLS = /^\\(?:[gex]?def|let|futurelet|global|long|(?:new|renew|provide)command|expandafter|noexpand|csname|endcsname|@.*)$/;
+  var RAW_ARGUMENT = /^\\(?:href|url|includegraphics|htmlClass|htmlId|htmlStyle|htmlData)$/;
+  // These declarations can wrap the rest of the current group, including
+  // following declarations and explicit groups.
+  var DECLARATIONS = /^(?:\\(?:color|tiny|sixptsize|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|(?:display|text|script|scriptscript)style|rm|sf|tt|bf|it|cal))$/;
+  var SCOPES = { "{": "}", "\\begin": "\\end", "\\left": "\\right",
+    "\\begingroup": "\\endgroup", "\\bgroup": "\\egroup" };
+  var DELIMITER = /^(?:[()[\]|.<>\/]|\\(?:[{}|]|langle|rangle|lbrace|rbrace|lvert|rvert|lVert|rVert|vert|Vert|lfloor|rfloor|lceil|rceil|lbrack|rbrack|lparen|rparen|backslash|uparrow|downarrow|updownarrow|Uparrow|Downarrow|Updownarrow))$/;
+
+  function complexityError(latex) {
+    if (latex.length > MAX_SOURCE_LENGTH) {
+      return "Запись формулы слишком длинная для отображения (предел — " + MAX_SOURCE_LENGTH + " знаков).";
+    }
+
+    // Scan without recursion or expansion. In addition to explicit groups,
+    // count unbraced chains and cumulative declarations in active scopes.
+    // Mismatched closers cannot remove a scope from the budget.
+    var tokens = /\\verb\*([\s\S]).*?\1|\\verb([^*a-zA-Z]).*?\2|\\[a-zA-Z@]+|\\[\s\S]|%[^\n]*|\S/g;
+    var stack = [{ close: "", cost: 0 }];
+    var depth = 0;
+    var prefix = 0;
+    var accents = 0;
+    var comments = 0;
+    var hasPercent = false;
+    var hasRawArgument = false;
+    var delimiter = false;
+    for (var match of latex.matchAll(tokens)) {
+      var token = match[0];
+      if (token.startsWith("%")) {
+        hasPercent = true;
+        if (++comments > MAX_DEPTH) return DEPTH_ERROR;
+        continue;
+      }
+      comments = 0;
+      if (RAW_ARGUMENT.test(token)) hasRawArgument = true;
+      // Combining accents can build recursive nodes without any TeX command.
+      if (/^\p{M}$/u.test(token)) {
+        if (depth + prefix + ++accents > MAX_DEPTH) return DEPTH_ERROR;
+        continue;
+      }
+      accents = 0;
+      if (delimiter) {
+        delimiter = false;
+        if (DELIMITER.test(token)) continue;
+      }
+      if (MACRO_CONTROLS.test(token)) {
+        return "Формулы с определением или управлением раскрытием макросов не поддерживаются.";
+      }
+      var top = stack[stack.length - 1];
+      if (token === top.close) {
+        delimiter = token === "\\right";
+        depth -= stack.pop().cost;
+        prefix = 0;
+        continue;
+      }
+      var close = token === "[" && prefix ? "]" : SCOPES[token];
+      if (close) {
+        delimiter = token === "\\left";
+        var cost = 1 + (delimiter || token === "\\begin" ? prefix : Math.max(0, prefix - 1));
+        stack.push({ close: close, cost: cost });
+        depth += cost;
+        prefix = 0;
+      } else if (DECLARATIONS.test(token)) {
+        top.cost += prefix + 1;
+        depth += prefix + 1;
+        prefix = 0;
+      } else {
+        prefix = /^\\[a-zA-Z@]+$|^[\^_]$/.test(token) ? prefix + 1 : 0;
+      }
+      if (depth + prefix > MAX_DEPTH) return DEPTH_ERROR;
+    }
+    // URL and raw arguments change the meaning of '%' while being scanned.
+    // Do not pass an ambiguous comment/argument boundary to the renderer.
+    return hasRawArgument && hasPercent
+      ? "Экранируйте знак процента (\\%) в формуле со ссылкой или HTML-командой." : "";
+  }
 
   function fitInlineMath(element) {
     if (!element.classList.contains("task-math--inline")) {
@@ -40,6 +120,12 @@
   }
 
   function renderFormula(latex, target, displayMode) {
+    var issue = complexityError(latex);
+    if (issue) {
+      var error = new RangeError(issue);
+      error.formulaComplexity = true;
+      throw error;
+    }
     if (!window.katex || typeof window.katex.render !== "function") {
       throw new Error("Библиотека KaTeX не загружена.");
     }
@@ -55,7 +141,7 @@
     });
   }
 
-  function showError(element, latex) {
+  function showError(element, latex, reason) {
     element.classList.remove("task-math--scroll");
     element.classList.add("task-math--error");
     element.setAttribute("data-math-state", "error");
@@ -63,7 +149,7 @@
 
     var label = document.createElement("span");
     label.className = "task-math-error-label";
-    label.textContent = "Ошибка формулы";
+    label.textContent = reason || "Ошибка формулы";
 
     var source = document.createElement("code");
     source.className = "task-math-source";
@@ -94,7 +180,7 @@
     try {
       renderFormula(latex, target, displayMode);
     } catch (error) {
-      showError(element, latex);
+      showError(element, latex, error.formulaComplexity ? error.message : "");
       return;
     }
 
@@ -143,6 +229,9 @@
   window.ZadachnikDisplay = {
     render: render,
     refit: refit,
+    complexityError: complexityError,
+    maxDepth: MAX_DEPTH,
+    depthError: DEPTH_ERROR,
     renderFormula: renderFormula
   };
 

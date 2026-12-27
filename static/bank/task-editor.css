@@ -428,21 +428,27 @@
 
 /* Диалог формулы. */
 .task-editor .te-dialog {
-  width: min(36rem, 94vw);
+  --accent: #2556c9;
+  --text: #172a44;
+  --border: #dce4ef;
+  width: min(740px, 94vw);
   max-width: 94vw;
-  max-height: 92vh;
+  max-height: 93dvh;
   margin: auto;
   padding: 0;
   border: 1px solid var(--border, #d5dce5);
-  border-radius: 12px;
+  border-radius: 17px;
   background: var(--surface, #ffffff);
   color: var(--text, #1f2933);
   box-shadow: 0 18px 50px rgba(15, 35, 55, 0.28);
   overflow: auto;
+  overscroll-behavior: contain;
+  font: 15px/1.45 "Segoe UI", Arial, sans-serif;
 }
 
 .task-editor .te-dialog::backdrop {
   background: rgba(15, 35, 55, 0.45);
+  backdrop-filter: blur(3px);
 }
 
 .te-dialog-form {
@@ -452,7 +458,10 @@
 }
 
 .te-dialog-head {
-  padding: 0.875rem 1rem 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.875rem 1.375rem;
   border-bottom: 1px solid var(--border, #d5dce5);
 }
 
@@ -466,7 +475,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  padding: 0.875rem 1rem;
+  padding: 1.125rem 1.375rem;
   min-width: 0;
 }
 
@@ -506,7 +515,8 @@
   outline-offset: 1px;
 }
 
-.te-source[aria-invalid="true"] {
+.te-source[aria-invalid="true"],
+.te-builder input[aria-invalid="true"] {
   border-color: #bc3939;
 }
 
@@ -560,11 +570,6 @@
   border: 0;
 }
 
-.te-placement legend {
-  padding: 0;
-  margin-bottom: 0.3rem;
-}
-
 .te-placement label {
   display: inline-flex;
   align-items: center;
@@ -584,7 +589,7 @@
   background: #f8fafc;
 }
 
-.te-button {
+.te-dialog .te-button {
   min-height: 2.5rem;
   padding: 0.45rem 0.875rem;
   border: 1px solid var(--border, #d5dce5);
@@ -599,7 +604,7 @@
   background: #f4f7fb;
 }
 
-.te-button--primary {
+.te-dialog .te-button--primary {
   border-color: var(--accent, #1d5f8a);
   background: var(--accent, #1d5f8a);
   color: #ffffff;
@@ -612,6 +617,244 @@
 
 .te-button--primary:disabled {
   opacity: 0.55;
+}
+
+.te-math-tools,
+.te-modes,
+.te-history,
+.te-tabs,
+.te-palette {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.te-math-tools {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.te-modes {
+  padding: 3px;
+  border-radius: 9px;
+  background: #eef2f8;
+}
+
+.te-modes button,
+.te-tabs button,
+.te-dialog .te-quick,
+.te-equations button {
+  color: #52657e;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: transparent;
+  font: 600 13px/1.35 "Segoe UI", Arial, sans-serif;
+}
+
+.te-modes button {
+  min-width: 7rem;
+  font-size: 14px;
+}
+
+.te-modes [aria-pressed="true"] {
+  color: var(--accent);
+  background: white;
+  border-color: var(--border);
+  box-shadow: 0 1px 3px #2033671c;
+}
+
+.te-dialog .te-quick,
+.te-equations button {
+  padding: 4px 6px;
+  color: var(--accent);
+}
+
+.te-dialog .te-close,
+.te-dialog .te-undo {
+  font: 24px/1 "Segoe UI", sans-serif;
+  color: #52657e;
+}
+
+.te-dialog .te-undo:disabled {
+  opacity: 0.45;
+}
+
+.te-tabs [aria-pressed="true"],
+.te-tabs button:hover,
+.te-quick:hover:not(:disabled),
+.te-palette button:hover,
+.te-equations button:hover {
+  background: #edf3ff;
+  color: var(--accent);
+}
+
+.te-palette {
+  gap: 7px;
+  margin: 11px 0;
+}
+
+.te-palette button {
+  min-width: 51px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px 9px;
+  background: white;
+  font: 20px Cambria, Georgia, serif;
+}
+
+.te-palette button:hover {
+  border-color: #86abff;
+}
+
+.te-builder {
+  display: flex;
+  align-items: center;
+  min-height: 120px;
+  padding: 14px;
+  overflow: auto;
+  background: #fafbff;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  font: 23px/1.2 Georgia, "Times New Roman", serif;
+  white-space: nowrap;
+}
+
+.te-builder > .te-row {
+  margin: auto;
+}
+
+.te-row,
+.te-script,
+.te-fraction,
+.te-radical,
+.te-system {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+
+.te-builder input {
+  flex: none;
+  min-width: 1.5em;
+  height: 1.6em;
+  min-height: 28px;
+  padding: 3px;
+  border: 1px dashed #9ab0d4;
+  border-radius: 4px;
+  text-align: center;
+  font-style: italic;
+  background: #fff;
+}
+
+.te-builder input:focus {
+  outline: 2px solid #789eff;
+  outline-offset: 0;
+  background: #e7f0ff;
+}
+
+.te-builder input.te-gap:not(:focus) {
+  min-width: 0;
+  width: 7px !important;
+  padding: 0;
+  border: 0;
+  background: #e0e9fb;
+}
+
+.te-fraction {
+  flex-direction: column;
+  align-items: stretch;
+  vertical-align: middle;
+}
+
+.te-fraction > .te-row {
+  justify-content: center;
+  padding: 4px;
+}
+
+.te-fraction > :first-child {
+  border-bottom: 1.5px solid currentColor;
+  padding-bottom: 5px;
+}
+
+.te-palette .te-fraction {
+  font: 16px/1 Georgia, serif;
+}
+
+.te-palette .te-fraction > :first-child {
+  padding-bottom: 1px;
+}
+
+.te-radical {
+  align-items: stretch;
+  gap: 0;
+}
+
+.te-radical::before {
+  content: "";
+  width: 0.9em;
+  background: currentColor;
+  clip-path: polygon(0 60%, 20% 54%, 42% 85%, 92% 0, 100% 0, 46% 100%, 37% 100%, 16% 61%, 0 65%);
+}
+
+.te-radical > .te-row {
+  border-top: 1.6px solid currentColor;
+  padding: 4px 3px 0;
+}
+
+.te-pow > :last-child,
+.te-root > :first-child,
+.te-sub > :last-child {
+  font-size: max(15px, 0.74em);
+  align-self: flex-start;
+  margin-bottom: 1.15em;
+}
+
+.te-sub > :last-child {
+  align-self: flex-end;
+  margin: 1.15em 0 0;
+}
+
+.te-system::before {
+  content: "{";
+  font-size: 3em;
+}
+
+.te-equations {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.te-focus-info,
+.te-manual-note {
+  color: #52657e;
+  font-size: 13px;
+  margin: 8px 0 0;
+}
+
+.te-dialog .te-preview-section {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #f5f8fc;
+}
+
+.te-dialog .te-preview {
+  min-height: 50px;
+  padding: 5px 0;
+  align-content: center;
+  font-size: 1.125rem;
+  border: 0;
+  background: transparent;
+}
+
+.te-preview .task-math--display .katex-display > .katex {
+  width: max-content;
+  margin: auto;
 }
 
 @media (max-width: 700px) {
@@ -658,5 +901,24 @@
 
   .te-dialog-actions .te-button {
     flex: 1 1 8rem;
+  }
+
+  .te-dialog-body {
+    gap: 8px;
+    padding-block: 10px;
+  }
+
+  .te-palette button {
+    min-width: 42px;
+    height: 40px;
+    padding-inline: 5px;
+  }
+
+  .te-tabs button {
+    padding: 5px 7px;
+  }
+
+  .te-builder {
+    padding: 10px;
   }
 }

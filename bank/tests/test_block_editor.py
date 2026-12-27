@@ -209,6 +209,10 @@ class BlockEditorTemplateTests(SimpleTestCase):
         for text in (
             "Текст",
             "Формула",
+            "Конструктор",
+            "Пример с корнем",
+            "Отменить действие",
+            "Начать заново в конструкторе",
             "Развернуть блоки для правки",
             "Внутри текста",
             "Отдельной строкой",
@@ -221,6 +225,9 @@ class BlockEditorTemplateTests(SimpleTestCase):
             'data-action="add-formula"',
             'data-action="toggle-blocks"',
             'data-formula-dialog',
+            'data-builder',
+            'data-source-mode',
+            'data-visual-mode',
             'data-formula-source',
             'data-formula-preview',
             'data-formula-confirm',
@@ -319,6 +326,8 @@ class EditorAssetsTests(SimpleTestCase):
             "/static/bank/task-display.css",
             "/static/bank/task-display.js",
             "/static/bank/task-editor.css",
+            "/static/bank/formula-templates.js",
+            "/static/bank/formula-builder.js",
             "/static/bank/task-editor.js",
         ):
             self.assertIn(path, rendered)
@@ -330,6 +339,8 @@ class EditorAssetsTests(SimpleTestCase):
         for asset in (
             "bank/task-editor.css",
             "bank/task-editor.js",
+            "bank/formula-templates.js",
+            "bank/formula-builder.js",
             "bank/task-display.css",
             "bank/task-display.js",
         ):
@@ -360,7 +371,10 @@ class EditorAssetsTests(SimpleTestCase):
         self.assertNotIn("overflow", inline_rule.group(1))
 
     def test_editor_javascript_is_plain_local_safe_and_uses_display_renderer(self):
-        js = Path(finders.find("bank/task-editor.js")).read_text(encoding="utf-8")
+        js = "\n".join(
+            Path(finders.find(f"bank/{asset}.js")).read_text(encoding="utf-8")
+            for asset in ("formula-templates", "formula-builder", "task-editor")
+        )
 
         for unsafe in (
             "innerHTML",
