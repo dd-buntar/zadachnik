@@ -262,7 +262,11 @@
       button.disabled = true;
     });
     if (this.payload.form) {
+      var root = this.root;
       this.payload.form.addEventListener("submit", function (event) {
+        if (!root.isConnected || root.closest("[hidden]")) {
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
         message.focus();
@@ -1183,15 +1187,17 @@
     }
   }
 
-  function init() {
-    var roots = document.querySelectorAll("[data-task-editor]");
-    for (var i = 0; i < roots.length; i += 1) {
-      if (roots[i].__taskEditor) {
-        continue;
-      }
-      roots[i].__taskEditor = new BlockEditor(roots[i]);
+  function mount(root) {
+    if (!root.__taskEditor) {
+      root.__taskEditor = new BlockEditor(root);
     }
   }
+
+  function init() {
+    document.querySelectorAll("[data-task-editor]").forEach(mount);
+  }
+
+  window.ZadachnikBlockEditor = { mount: mount };
 
   window.addEventListener("resize", autoGrowAll);
   if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {

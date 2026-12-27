@@ -1,6 +1,7 @@
 from django import template
 
 from bank.editor_blocks import BlockDataError, encode_block_payload, validate_initial_blocks
+from bank.editor_form import author_form_context
 
 register = template.Library()
 
@@ -16,3 +17,8 @@ def block_editor(blocks, field="blocks", label="Блоки"):
     else:
         context.update(blocks=prepared, payload=encode_block_payload(prepared))
     return context
+
+
+@register.inclusion_tag("bank/editor/task_form.html")
+def task_editor_form(editor):
+    return author_form_context(editor)

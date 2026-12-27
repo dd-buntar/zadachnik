@@ -1,0 +1,93 @@
+{% load bank_editor %}
+<div class="task-author" data-task-form>
+  {% if errors %}
+  <div class="ta-errors" role="alert">
+    <strong>Исправьте ошибки в задании</strong>
+    <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <fieldset class="ta-section">
+    <legend>Карточка задания</legend>
+    <div class="ta-metadata">
+      <label>Тип задания
+        <select name="task_type">
+          {% for value, label in scenarios %}
+          <option value="{{ value }}"{% if value == scenario %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% for field in metadata_fields %}<div>{{ field.label_tag }} {{ field }}</div>{% endfor %}
+      <div>{{ max_points.label_tag }} {{ max_points }}</div>
+    </div>
+  </fieldset>
+
+  <fieldset class="ta-section">
+    <legend>{{ statement.label }}</legend>
+    {% block_editor statement.blocks field=statement.field label=statement.label %}
+  </fieldset>
+
+  <fieldset class="ta-section" data-for="number" hidden>
+    <legend>Числовой ответ</legend>
+    <label>Правильный ответ
+      <input type="text" name="numeric_answer" inputmode="decimal" autocomplete="off" value="{{ numeric_answer }}">
+    </label>
+    <p class="ta-help">Десятичную дробь вводите через запятую, например 0,5.</p>
+  </fieldset>
+  <fieldset class="ta-section" data-for="choice matching extended" hidden>
+    <legend>Варианты ответа</legend>
+    <p class="ta-help" data-for="extended" hidden>Один вариант объединяет ответы всех подпунктов.</p>
+    <p class="ta-help" data-for="choice extended" hidden>Отметьте один правильный вариант. Нужно не менее двух вариантов.</p>
+    <p class="ta-warning" data-single-warning role="status" hidden>Правильный ответ не выбран</p>
+    <div data-options></div>
+    <button class="ta-button" type="button" data-add-option>Добавить вариант</button>
+  </fieldset>
+  <fieldset class="ta-section" data-for="matching" hidden>
+    <legend>Сопоставляемые элементы</legend>
+    <p class="ta-help">Добавьте не менее двух элементов и двух вариантов ответа.</p>
+    <div data-elements></div>
+    <button class="ta-button" type="button" data-add-element>Добавить элемент</button>
+  </fieldset>
+  <fieldset class="ta-section" data-for="matching" hidden>
+    <legend>Допустимые и правильные соответствия</legend>
+    <p class="ta-help">Для каждого элемента отметьте допустимые варианты и выберите один правильный. Один вариант может подходить нескольким элементам.</p>
+    <div data-matching-rules></div>
+  </fieldset>
+  <p class="ta-help" data-for="proof" hidden>Ученик сдаёт доказательство. Конечный ответ не требуется.</p>
+
+  <fieldset class="ta-section" data-for="extended proof" hidden>
+    <legend>{{ criteria.label }} (обязательно)</legend>
+    {% block_editor criteria.blocks field=criteria.field label=criteria.label %}
+  </fieldset>
+  {% for section in optional_sections %}
+    <details class="ta-section">
+      <summary>{{ section.label }} (необязательно)</summary>
+      {% block_editor section.blocks field=section.field label=section.label %}
+    </details>
+  {% endfor %}
+
+  {{ answer_rows|json_script }}
+  <template data-editor-row>
+    <div class="ta-row">
+      <div class="ta-row-header">
+        <strong data-row-title></strong>
+        <label data-correct-choice><input type="radio" name="correct_option"> Правильный</label>
+        <div class="ta-row-actions">
+          <button type="button" class="ta-button" data-up>↑</button>
+          <button type="button" class="ta-button" data-down>↓</button>
+          <button type="button" class="ta-button" data-remove>Удалить</button>
+        </div>
+      </div>
+      {% block_editor empty_blocks field="row_blocks" label="Содержание" %}
+    </div>
+  </template>
+  <template data-rule-row>
+    <fieldset class="ta-row">
+      <legend data-rule-title></legend>
+      <div class="ta-allowed" data-allowed role="group" aria-label="Допустимые варианты"></div>
+      <p class="ta-warning" data-allowed-warning hidden>Отметьте хотя бы один допустимый вариант.</p>
+      <label>Правильный ответ <select data-match-answer></select></label>
+      <p class="ta-warning" data-match-warning role="status" hidden>Правильный ответ не выбран</p>
+    </fieldset>
+  </template>
+  <noscript>Для редактирования задания включите JavaScript.</noscript>
+</div>

@@ -23,12 +23,12 @@ from .validators import (
 )
 
 
-_METADATA_FIELDS = ("topic", "grade", "kind", "source", "difficulty", "max_points")
+_METADATA_FIELDS = ("grade", "kind", "source", "difficulty", "max_points")
 _COMMON_SECTIONS = ("statement", "hint", "solution")
 
 
 def _initial_data(task):
-    """Restore editor data on the server, including the answer. Not a browser payload."""
+    """Restore the editing state, including the answer, for the authorized author."""
     data = {field: getattr(task, field) for field in _METADATA_FIELDS}
     data["topic"] = task.topic_id
     content = task.content
@@ -65,8 +65,9 @@ class TaskEditor:
     New refs are translated to server-generated v1 IDs. Uploads are passed separately
     by block path (for example `content.statement[2]`).
 
-    `initial` and `payload` are server-only. Omitted answers can carry over from
-    the authorized task in the same mode; an explicitly empty answer cannot.
+    Pass only the fields needed by the author form to the browser. Omitted
+    answers can carry over from the authorized task in the same mode; an
+    explicitly empty answer cannot.
     """
 
     def __init__(self, data=None, *, files=None, task=None, actor=None):

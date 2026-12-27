@@ -161,15 +161,7 @@ def encode_block_payload(blocks):
     )
 
 
-def decode_block_payload(raw):
-    """Parse the hidden field value into rows for ``TaskEditor``.
-
-    Malformed payloads are rejected with ``ValueError`` instead of being
-    silently repaired.  Malformed Unicode (lone surrogates) and excessive JSON
-    nesting are rejected in the same controlled way.  Semantic rules
-    (non-empty text or LaTeX, image slots, uniqueness and so on) stay with
-    ``validate_task_definition``.
-    """
+def decode_editor_json(raw):
     if type(raw) is not str:
         raise _decode_error("Поле блоков должно быть строкой JSON.")
     try:
@@ -181,11 +173,20 @@ def decode_block_payload(raw):
             "Поле блоков содержит слишком глубоко вложенный JSON."
         ) from exc
     _check_json_values(data)
-    if type(data) is not list:
+    return data
+
+
+def decode_block_payload(raw):
+    """Parse the hidden block field without applying card validation."""
+    return decode_block_rows(decode_editor_json(raw))
+
+
+def decode_block_rows(blocks):
+    if type(blocks) is not list:
         raise _decode_error("Поле блоков должно содержать список.")
 
     result = []
-    for item in data:
+    for item in blocks:
         if type(item) is not dict:
             raise _decode_error("Каждый блок должен быть объектом.")
         block_type = item.get("type")
