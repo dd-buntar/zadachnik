@@ -1,0 +1,88 @@
+.task-blocks {
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+}
+
+.task-blocks .task-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-blocks .task-math {
+  max-width: 100%;
+}
+
+.task-blocks .task-math--inline {
+  display: inline;
+}
+
+.task-blocks .task-math--inline.task-math--scroll {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+}
+
+.task-blocks .task-math--display {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  text-align: center;
+  vertical-align: baseline;
+}
+
+.task-blocks .task-math--display .katex-display {
+  margin: 0;
+}
+
+.task-blocks .task-math--error {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #e4b4b4;
+  border-radius: 4px;
+  background: #fff5f5;
+  color: var(--danger, #a61b1b);
+  text-align: left;
+  white-space: normal;
+  vertical-align: middle;
+}
+
+.task-blocks .task-math--display.task-math--error {
+  display: block;
+  vertical-align: baseline;
+}
+
+.task-blocks .task-math-error-label {
+  font-weight: 600;
+}
+
+.task-blocks .task-math-source {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-blocks .task-image-placeholder {
+  display: block;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px dashed var(--border, #d5dce5);
+  border-radius: 6px;
+  background: #f8fafc;
+  color: var(--muted, #5f6b7a);
+}
+
+.task-blocks .task-image-alt {
+  margin: 0;
+}
+
+.task-blocks .task-image-label {
+  font-weight: 600;
+}
