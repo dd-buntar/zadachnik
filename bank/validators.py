@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 SUPPORTED_CONTENT_VERSION = 1
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 NUMBER_PATTERN = re.compile(r"^[+\-\u2212]?[0-9]+(?:,[0-9]+)?$")
+POSTGRES_INTEGER_MAX = 2_147_483_647
 
 KINDS = ("number", "choice", "matching", "extended")
 TEST_KINDS = ("number", "choice", "matching")
@@ -91,6 +92,10 @@ def validate_task_metadata(*, kind, grade, source, difficulty, max_points):
         errors.metadata["difficulty"] = ["Сложность должна быть от 1 до 5."]
     if not _is_integer(max_points):
         errors.metadata["max_points"] = ["Максимум баллов должен быть целым числом."]
+    elif max_points > POSTGRES_INTEGER_MAX:
+        errors.metadata["max_points"] = [
+            f"Максимум баллов не должен превышать {POSTGRES_INTEGER_MAX}."
+        ]
     elif kind == EXTENDED_KIND:
         if max_points <= 0:
             errors.metadata["max_points"] = [

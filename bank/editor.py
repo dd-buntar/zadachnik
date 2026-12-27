@@ -15,7 +15,12 @@ from .forms import (
     OptionForm,
     TaskMetadataForm,
 )
-from .validators import EXTENDED_KIND, SUPPORTED_CONTENT_VERSION, validate_task_definition
+from .validators import (
+    EXTENDED_KIND,
+    SUPPORTED_CONTENT_VERSION,
+    normalize_numeric_key,
+    validate_task_definition,
+)
 
 
 _METADATA_FIELDS = ("topic", "grade", "kind", "source", "difficulty", "max_points")
@@ -74,6 +79,8 @@ class TaskEditor:
         self.files = {} if files is None else files
         self.forms = {}
         self._section_errors = {}
+        self._block_types = {}
+        self._image_block_paths = set()
         self.metadata = self._form("", TaskMetadataForm, self.data)
         kind = self.data.get("kind")
         self.mode = None
@@ -94,14 +101,31 @@ class TaskEditor:
             for index, (form, _) in enumerate(self.options, start=1)
             if form["ref"].value()
         ]
+        option_refs = {value for value, _ in choices if isinstance(value, str)}
         self.elements = []
         if kind == "matching":
-            self.elements = self._rows("elements", MatchingElementForm, options=choices)
+            old_answers = self._old_matching_key()
+
+            def prepare_element(row):
+                if not self.is_bound or "answer" in row:
+                    return row
+                old_answer = self._restored_matching_answer(old_answers, row, option_refs)
+                return row if old_answer is None else {**row, "answer": old_answer}
+
+            self.elements = self._rows(
+                "elements", MatchingElementForm, prepare=prepare_element, options=choices
+            )
         self.answer = None
-        if kind == "number":
-            self.answer = self._form("key", AnswerForm, self.data)
-        elif kind == "choice" or has_final:
-            self.answer = self._form("key", ChoiceAnswerForm, self.data, options=choices)
+        if kind in ("number", "choice") or has_final:
+            answer_row = self.data
+            if self.is_bound and "answer" not in self.data:
+                restored = self._restored_single_answer(kind, has_final, option_refs)
+                if restored is not None:
+                    answer_row = {**self.data, "answer": restored}
+            if kind == "number":
+                self.answer = self._form("key", AnswerForm, answer_row)
+            else:
+                self.answer = self._form("key", ChoiceAnswerForm, answer_row, options=choices)
 
     @staticmethod
     def _require_edit_access(actor, task):
@@ -111,6 +135,44 @@ class TaskEditor:
             context = require_access(actor, AccessAction.MANAGE_PRIVATE_TASKS)
             if task.owner_id != context.user.pk:
                 raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+    def _old_matching_key(self):
+        if self.task is None or self.task.kind != "matching":
+            return {}
+        return self.task.key if isinstance(self.task.key, dict) else {}
+
+    def _restored_single_answer(self, kind, has_final, option_refs):
+        if self.task is None or self.task.kind != kind:
+            return None
+        if kind == "number":
+            try:
+                return normalize_numeric_key(self.task.key)
+            except ValueError:
+                return None
+        if kind == "choice":
+            old_key = self.task.key
+            if isinstance(old_key, str) and old_key in option_refs:
+                return old_key
+        elif kind == EXTENDED_KIND and has_final:
+            if self.task.content.get("has_final_answer") is not True:
+                return None
+            old_key = self.task.key
+            if isinstance(old_key, str) and old_key in option_refs:
+                return old_key
+        return None
+
+    @staticmethod
+    def _restored_matching_answer(old_answers, row, option_refs):
+        ref = row.get("ref")
+        allowed = row.get("allowed")
+        if not isinstance(ref, str) or ref not in old_answers:
+            return None
+        old_answer = old_answers.get(ref)
+        if not isinstance(old_answer, str) or old_answer not in option_refs:
+            return None
+        if not isinstance(allowed, (list, tuple)) or old_answer not in allowed:
+            return None
+        return old_answer
 
     def _form(self, path, form_class, row, **kwargs):
         form = form_class(row if self.is_bound else None, initial=row, **kwargs)
@@ -131,20 +193,56 @@ class TaskEditor:
         return result
 
     def _blocks(self, path, rows):
-        return [
-            self._form(
-                row_path, ContentBlockForm, row,
-                files={"upload": self.files[row_path]} if row_path in self.files else None,
+        result = []
+        for row_path, row in self._list(path, rows):
+            block_type = row.get("type")
+            self._block_types[row_path] = block_type
+            if block_type == "image":
+                self._image_block_paths.add(row_path)
+            file_map = None
+            if block_type == "image" and row_path in self.files:
+                file_map = {"upload": self.files[row_path]}
+            result.append(
+                self._form(row_path, ContentBlockForm, row, files=file_map)
             )
-            for row_path, row in self._list(path, rows)
-        ]
+        return result
 
-    def _rows(self, section, form_class, **kwargs):
-        return [
-            (self._form(path, form_class, row, **kwargs),
-             self._blocks(f"{path}.blocks", row.get("blocks", [])))
-            for path, row in self._list(f"content.{section}", self.data.get(section, []))
-        ]
+    def _rows(self, section, form_class, *, prepare=None, **kwargs):
+        result = []
+        for path, row in self._list(f"content.{section}", self.data.get(section, [])):
+            form_row = row if prepare is None else prepare(row)
+            result.append((
+                self._form(path, form_class, form_row, **kwargs),
+                self._blocks(f"{path}.blocks", row.get("blocks", [])),
+            ))
+        return result
+
+    def _check_file_paths(self):
+        for path in self.files:
+            if path in self._image_block_paths:
+                continue
+            if isinstance(path, str) and path in self._block_types:
+                message = "Файл можно передать только для блока изображения."
+            else:
+                message = "Файл передан для отсутствующего блока изображения."
+            form = self.forms.get(path) if isinstance(path, str) else None
+            if form is not None and "upload" in form.fields:
+                form.add_error("upload", message)
+            else:
+                key = path if isinstance(path, str) else str(path)
+                self._section_errors.setdefault(key, []).append(message)
+
+    def _mark_duplicate_refs(self):
+        for rows in (self.options, self.elements):
+            seen = set()
+            for form, _ in rows:
+                ref = form.data.get("ref") if isinstance(form.data, Mapping) else None
+                if not isinstance(ref, str) or not ref:
+                    continue
+                if ref in seen:
+                    form.add_error(None, "Строка редактора указана повторно.")
+                else:
+                    seen.add(ref)
 
     @property
     def errors(self):
@@ -164,7 +262,13 @@ class TaskEditor:
         if not self.is_bound:
             return None
         valid = [form.is_valid() for form in self.forms.values()]
-        if self._section_errors or not all(valid):
+        self._check_file_paths()
+        self._mark_duplicate_refs()
+        if (
+            self._section_errors
+            or not all(valid)
+            or any(form.errors for form in self.forms.values())
+        ):
             return None
 
         metadata = self.metadata.cleaned_data
@@ -196,7 +300,7 @@ class TaskEditor:
         if kind == "matching":
             key, element_forms = self._pack_matching(content, original, option_ids, pack_blocks)
         else:
-            key = self._single_key(content, option_ids)
+            key = self._single_key(option_ids)
 
         try:
             card = validate_task_definition(kind=kind, content=content, key=key)
@@ -218,7 +322,10 @@ class TaskEditor:
 
         slot = row["slot"] or f"img_{uuid4().hex}"
         if row["slot"] and slot not in old_slots:
-            form.add_error("upload", "Сохранённый рисунок недоступен. Выберите файл.")
+            form.add_error(
+                "upload",
+                "Указанная метка рисунка не относится к редактируемой карточке.",
+            )
         elif row["upload"] is not None:
             images[slot] = row["upload"]
         elif slot in old_slots:
@@ -240,22 +347,16 @@ class TaskEditor:
             result[ref] = ref if ref in existing else f"{prefix}_{uuid4().hex}"
         return result
 
-    def _single_key(self, content, option_ids):
+    def _single_key(self, option_ids):
         if self.answer is None:
             return None
-        if "answer" in self.data:
-            answer = self.answer.cleaned_data["answer"]
-        else:
-            answer = ""
-            if self.metadata.cleaned_data["kind"] == self.initial.get("kind"):
-                answer = self.initial.get("answer", "")
+        answer = self.answer.cleaned_data["answer"]
         if self.metadata.cleaned_data["kind"] == "number":
             return answer
         return option_ids.get(answer, "")
 
     def _pack_matching(self, content, original, option_ids, pack_blocks):
         element_ids = self._row_ids(self.elements, original.get("elements", ()), "elem")
-        old_answers = self.task.key if self.initial.get("kind") == "matching" else {}
         content["elements"] = []
         key, element_forms = {}, {}
         for form, blocks in self.elements:
@@ -266,7 +367,7 @@ class TaskEditor:
                 "blocks": pack_blocks(blocks),
                 "allowed": [option_ids[value] for value in row["allowed"]],
             })
-            answer = row["answer"] if "answer" in form.data else old_answers.get(identifier)
+            answer = row["answer"]
             if answer:
                 key[identifier] = option_ids.get(answer, "")
             element_forms[identifier] = form

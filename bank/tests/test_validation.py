@@ -130,6 +130,26 @@ class GeneralValidationTests(SimpleTestCase):
                 with self.assertRaises(ValidationError):
                     validate_task_metadata(**args)
 
+    def test_max_points_upper_bound_matches_postgres_integer(self):
+        base = dict(
+            kind="extended", grade=9, source="Собственное задание", difficulty=1,
+        )
+        validate_task_metadata(**base, max_points=2147483647)
+        with self.assertRaises(ValidationError) as caught:
+            validate_task_metadata(**base, max_points=2147483648)
+        self.assertIn("max_points", caught.exception.message_dict)
+        for kind in ("number", "choice", "matching"):
+            validate_task_metadata(
+                kind=kind, grade=9, source="Собственное задание",
+                difficulty=1, max_points=1,
+            )
+            with self.assertRaises(ValidationError) as caught:
+                validate_task_metadata(
+                    kind=kind, grade=9, source="Собственное задание",
+                    difficulty=1, max_points=2,
+                )
+            self.assertIn("max_points", caught.exception.message_dict)
+
     def test_blocks_require_exact_types_and_nonempty_content(self):
         cases = []
         card = card_copy(NUMBER_CARD)

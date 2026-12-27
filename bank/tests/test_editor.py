@@ -1,5 +1,6 @@
 from copy import deepcopy
 
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 import bank
@@ -10,6 +11,7 @@ from bank.models import Asset, Task, TaskAsset, Topic
 from bank.tests.card_examples import (
     ALL_CARDS,
     CHOICE_CARD,
+    EXTENDED_CARD,
     MATCHING_CARD,
     NUMBER_CARD,
     PROOF_CARD,
@@ -111,10 +113,11 @@ class TaskEditorTests(TemporaryStorageMixin, TestCase):
         self.assertEqual(payload["key"], "opt_b")
 
         data["options"].pop(1)
+        expected_options = deepcopy(data["options"])
         invalid = self.bound(task, data)
         self.assertFalse(invalid.is_valid())
         self.assertIn("answer", invalid.answer.errors)
-        self.assertEqual(invalid.data["options"], data["options"])
+        self.assertEqual(invalid.data["options"], expected_options)
         data["answer"] = ""
         self.assertFalse(self.bound(task, data).is_valid())
         data["options"].append({"ref": "new-row", "blocks": [{"type": "text", "value": "Другой график"}]})
@@ -154,10 +157,11 @@ class TaskEditorTests(TemporaryStorageMixin, TestCase):
             with self.subTest(allowed=allowed, answer=answer):
                 data = deepcopy(initial)
                 data["elements"][1].update(allowed=allowed, answer=answer)
+                expected_data = deepcopy(data)
                 editor = self.bound(task, data)
                 self.assertFalse(editor.is_valid())
                 self.assertIn(field, editor.forms["content.elements[1]"].errors)
-                self.assertEqual(editor.data["elements"][0], initial["elements"][0])
+                self.assertEqual(editor.data, expected_data)
 
     def test_change_kind_and_final_answer_mode(self):
         task = self.save_example(CHOICE_CARD)
@@ -214,6 +218,7 @@ class TaskEditorTests(TemporaryStorageMixin, TestCase):
         data = self.opened(task).initial
         data["hint"] = [{"type": "text", "value": " \n "}]
         data["statement"].append({"type": "image", "alt": "График"})
+        expected_data = deepcopy(data)
         files_before = self.all_files()
         editor = self.bound(task, data, files={
             "content.statement[2]": uploaded(make_image()[:-8]),
@@ -224,12 +229,389 @@ class TaskEditorTests(TemporaryStorageMixin, TestCase):
         editor = self.bound(task, data, files={"content.statement[2]": uploaded(make_image())})
         self.assertFalse(editor.is_valid())
         self.assertIn("value", editor.forms["content.hint[0]"].errors)
-        self.assertEqual(editor.forms["content.hint[0]"]["value"].value(), " \n ")
-        self.assertEqual(editor.forms["content.statement[0]"]["value"].value(), data["statement"][0]["value"])
+        self.assertEqual(editor.forms["content.hint[0]"]["value"].value(), expected_data["hint"][0]["value"])
+        self.assertEqual(editor.forms["content.statement[0]"]["value"].value(), expected_data["statement"][0]["value"])
+        self.assertEqual(editor.data, expected_data)
         self.assertEqual(Task.objects.get().content, NUMBER_CARD["content"])
         self.assertFalse(TaskAsset.objects.exists())
         self.assertFalse(Asset.objects.exists())
         self.assertEqual(self.all_files(), files_before)
+
+    def test_files_must_target_existing_image_blocks(self):
+        task = self.save_example(PROOF_CARD)
+        initial = deepcopy(self.opened(task).initial)
+        links_before = dict(task.asset_links.values_list("slot", "asset_id"))
+        files_before = self.all_files()
+        assets_before = Asset.objects.count()
+        for path in (
+            "content.statement[99]",
+            "content.statement[0]",
+            "content.statement[1]",
+            "content.hint[0]",
+            "content.options[0].blocks[0]",
+        ):
+            with self.subTest(path=path):
+                data = deepcopy(initial)
+                editor = self.bound(task, data, files={path: uploaded(make_image())})
+                self.assertFalse(editor.is_valid())
+                self.assertTrue(editor.errors)
+                if path in editor.forms:
+                    self.assertIn("upload", editor.forms[path].errors)
+                else:
+                    self.assertIn(path, editor.errors)
+                self.assertEqual(
+                    dict(task.asset_links.values_list("slot", "asset_id")), links_before
+                )
+                self.assertEqual(Asset.objects.count(), assets_before)
+                self.assertEqual(self.all_files(), files_before)
+
+        payload = self.assert_valid(self.bound(
+            task, deepcopy(initial),
+            files={"content.statement[3]": uploaded(make_image())},
+        ))
+        self.assertEqual(set(payload["images"]), {"triangle_abc"})
+        self.assertEqual(set(payload["assets"]), {"hint_triangles"})
+
+    def test_files_after_block_delete_and_reorder_must_match(self):
+        task = self.save_example(PROOF_CARD)
+        original = deepcopy(self.opened(task).initial)
+        files_before = self.all_files()
+
+        deleted = deepcopy(original)
+        del deleted["statement"][3:5]
+        editor = self.bound(
+            task, deleted,
+            files={"content.statement[3]": uploaded(make_image())},
+        )
+        self.assertFalse(editor.is_valid())
+        self.assertIn("content.statement[3]", editor.errors)
+
+        reordered = deepcopy(original)
+        reordered["statement"][0], reordered["statement"][3] = (
+            reordered["statement"][3], reordered["statement"][0]
+        )
+        editor = self.bound(
+            task, reordered,
+            files={"content.statement[3]": uploaded(make_image())},
+        )
+        self.assertFalse(editor.is_valid())
+        self.assertIn("upload", editor.forms["content.statement[3]"].errors)
+
+        converted = deepcopy(original)
+        converted["statement"][3] = {"type": "text", "value": "Замена рисунка текстом"}
+        editor = self.bound(
+            task, converted,
+            files={"content.statement[3]": uploaded(make_image())},
+        )
+        self.assertFalse(editor.is_valid())
+        self.assertIn("upload", editor.forms["content.statement[3]"].errors)
+
+        payload = self.assert_valid(self.bound(
+            task, reordered,
+            files={"content.statement[0]": uploaded(make_image())},
+        ))
+        self.assertEqual(set(payload["images"]), {"triangle_abc"})
+        self.assertEqual(Task.objects.get(pk=task.pk).content, PROOF_CARD["content"])
+        self.assertTrue(set(files_before).issubset(self.all_files()))
+
+    def test_replace_one_image_changes_only_its_asset_binding(self):
+        task = self.save_example(CHOICE_CARD)
+        old_links = dict(task.asset_links.values_list("slot", "asset_id"))
+        files_before = self.all_files()
+        assets_count = Asset.objects.count()
+        data = deepcopy(self.opened(task).initial)
+        replacement = uploaded(make_image())
+        editor = self.bound(
+            task, data,
+            files={"content.options[1].blocks[1]": replacement},
+        )
+        payload = self.assert_valid(editor)
+        self.assertEqual(set(payload["images"]), {"graph_b"})
+        self.assertIs(payload["images"]["graph_b"], replacement)
+        self.assertEqual(
+            {slot: asset.pk for slot, asset in payload["assets"].items()},
+            {slot: pk for slot, pk in old_links.items() if slot != "graph_b"},
+        )
+        self.assertEqual(dict(task.asset_links.values_list("slot", "asset_id")), old_links)
+        self.assertEqual(Asset.objects.count(), assets_count)
+        self.assertEqual(self.all_files(), files_before)
+
+        updated = bank.update_task(actor=self.teacher, task_id=task.pk, **payload)
+        new_links = dict(updated.asset_links.values_list("slot", "asset_id"))
+        self.assertNotEqual(new_links["graph_b"], old_links["graph_b"])
+        for slot in old_links:
+            if slot != "graph_b":
+                self.assertEqual(new_links[slot], old_links[slot])
+        self.assertEqual(Asset.objects.count(), assets_count + 1)
+        self.assertTrue(set(files_before).issubset(self.all_files()))
+        self.assertEqual(len(self.all_files()), len(files_before) + 1)
+
+    def test_restore_missing_single_answer_when_other_field_invalid(self):
+        for example, old_key in (
+            (NUMBER_CARD, "0,5"),
+            (CHOICE_CARD, "opt_b"),
+            (EXTENDED_CARD, "combo_a"),
+        ):
+            with self.subTest(kind=example["kind"]):
+                task = self.save_example(example)
+                data = deepcopy(self.opened(task).initial)
+                del data["answer"]
+                data["source"] = "   "
+                expected = deepcopy(data)
+                editor = self.bound(task, data)
+                self.assertFalse(editor.is_valid())
+                self.assertTrue(editor.metadata.errors)
+                self.assertEqual(editor.answer["answer"].value(), old_key)
+                self.assertFalse(editor.answer.errors)
+                self.assertEqual(editor.data, expected)
+
+                data["source"] = "Источник"
+                payload = self.assert_valid(self.bound(task, data))
+                self.assertEqual(payload["key"], old_key)
+
+    def test_restore_missing_matching_answers_and_admin_shared_answer(self):
+        task = self.save_example(MATCHING_CARD)
+        data = deepcopy(self.opened(task).initial)
+        for row in data["elements"]:
+            del row["answer"]
+        data["statement"][0]["value"] = " "
+        editor = self.bound(task, data)
+        self.assertFalse(editor.is_valid())
+        self.assertIn("value", editor.forms["content.statement[0]"].errors)
+        for index, row in enumerate(data["elements"]):
+            self.assertEqual(
+                editor.forms[f"content.elements[{index}]"]["answer"].value(),
+                MATCHING_CARD["key"][row["ref"]],
+            )
+            self.assertFalse(editor.forms[f"content.elements[{index}]"].errors)
+
+        data["statement"][0]["value"] = MATCHING_CARD["content"]["statement"][0]["value"]
+        payload = self.assert_valid(self.bound(task, data))
+        self.assertEqual(payload["key"], MATCHING_CARD["key"])
+
+        shared = self.save_example(CHOICE_CARD, actor=self.admin)
+        shared_data = deepcopy(self.opened(shared, actor=self.admin).initial)
+        del shared_data["answer"]
+        shared_data["grade"] = 10
+        shared_editor = TaskEditor(
+            shared_data, task=shared, actor=self.admin
+        )
+        self.assertFalse(shared_editor.is_valid())
+        self.assertIn("grade", shared_editor.metadata.errors)
+        self.assertEqual(shared_editor.answer["answer"].value(), "opt_b")
+        shared_data["grade"] = 9
+        shared_payload = self.assert_valid(TaskEditor(
+            shared_data, task=shared, actor=self.admin
+        ))
+        self.assertEqual(shared_payload["key"], "opt_b")
+
+    def test_proof_has_no_answer_form_or_restoration(self):
+        task = self.save_example(PROOF_CARD)
+        opened = self.opened(task)
+        self.assertIsNone(opened.answer)
+        self.assertNotIn("answer", opened.initial)
+        self.assertNotIn("key", opened.forms)
+        data = deepcopy(opened.initial)
+        data["answer"] = "stale"
+        data["criteria"][0]["value"] = " "
+        editor = self.bound(task, data)
+        self.assertFalse(editor.is_valid())
+        self.assertIsNone(editor.answer)
+        data["criteria"][0]["value"] = PROOF_CARD["content"]["criteria"][0]["value"]
+        payload = self.assert_valid(self.bound(task, data))
+        self.assertIsNone(payload["key"])
+
+    def test_explicit_answer_is_not_restored_or_overwritten(self):
+        number = self.save_example(NUMBER_CARD)
+        data = deepcopy(self.opened(number).initial)
+        data["answer"] = ""
+        editor = self.bound(number, data)
+        self.assertFalse(editor.is_valid())
+        self.assertEqual(editor.answer["answer"].value(), "")
+        self.assertIn("answer", editor.answer.errors)
+        data["answer"] = "bad"
+        editor = self.bound(number, data)
+        self.assertFalse(editor.is_valid())
+        self.assertEqual(editor.answer["answer"].value(), "bad")
+        self.assertIn("answer", editor.answer.errors)
+        data["answer"] = "2"
+        self.assertEqual(self.assert_valid(self.bound(number, data))["key"], "2")
+
+        choice = self.save_example(CHOICE_CARD)
+        data = deepcopy(self.opened(choice).initial)
+        data["answer"] = ""
+        editor = self.bound(choice, data)
+        self.assertFalse(editor.is_valid())
+        self.assertEqual(editor.answer["answer"].value(), "")
+        self.assertIn("answer", editor.answer.errors)
+        data["answer"] = "missing"
+        editor = self.bound(choice, data)
+        self.assertFalse(editor.is_valid())
+        self.assertEqual(editor.answer["answer"].value(), "missing")
+        self.assertIn("answer", editor.answer.errors)
+        data["answer"] = "opt_a"
+        self.assertEqual(self.assert_valid(self.bound(choice, data))["key"], "opt_a")
+
+        matching = self.save_example(MATCHING_CARD)
+        data = deepcopy(self.opened(matching).initial)
+        data["elements"][0]["answer"] = ""
+        del data["elements"][1]["answer"]
+        editor = self.bound(matching, data)
+        self.assertFalse(editor.is_valid())
+        first = editor.forms["content.elements[0]"]
+        second = editor.forms["content.elements[1]"]
+        self.assertEqual(first["answer"].value(), "")
+        self.assertIn("answer", first.errors)
+        self.assertEqual(second["answer"].value(), "val_3")
+        self.assertFalse(second.errors)
+        data["elements"][0]["answer"] = "val_1"
+        self.assertEqual(
+            self.assert_valid(self.bound(matching, data))["key"]["elem_a"], "val_1"
+        )
+
+        extended = self.save_example(EXTENDED_CARD)
+        data = deepcopy(self.opened(extended).initial)
+        data["answer"] = ""
+        editor = self.bound(extended, data)
+        self.assertFalse(editor.is_valid())
+        self.assertEqual(editor.answer["answer"].value(), "")
+        self.assertIn("answer", editor.answer.errors)
+        data["answer"] = "combo_b"
+        self.assertEqual(self.assert_valid(self.bound(extended, data))["key"], "combo_b")
+
+    def test_no_restore_for_removed_options_invalid_allowed_and_kind_change(self):
+        choice = self.save_example(CHOICE_CARD)
+        data = deepcopy(self.opened(choice).initial)
+        del data["answer"]
+        data["options"].pop(1)
+        editor = self.bound(choice, data)
+        self.assertFalse(editor.is_valid())
+        self.assertNotEqual(editor.answer["answer"].value(), "opt_b")
+        self.assertIn("answer", editor.answer.errors)
+
+        matching = self.save_example(MATCHING_CARD)
+        data = deepcopy(self.opened(matching).initial)
+        del data["elements"][0]["answer"]
+        data["elements"][0]["allowed"] = ["val_1", "val_3"]
+        editor = self.bound(matching, data)
+        self.assertFalse(editor.is_valid())
+        form = editor.forms["content.elements[0]"]
+        self.assertNotEqual(form["answer"].value(), "val_2")
+        self.assertIn("answer", form.errors)
+
+        data = deepcopy(self.opened(matching).initial)
+        del data["elements"][0]["answer"]
+        data["options"] = [row for row in data["options"] if row["ref"] != "val_2"]
+        for row in data["elements"]:
+            row["allowed"] = [value for value in row["allowed"] if value != "val_2"]
+        editor = self.bound(matching, data)
+        self.assertFalse(editor.is_valid())
+        form = editor.forms["content.elements[0]"]
+        self.assertNotEqual(form["answer"].value(), "val_2")
+        self.assertIn("answer", form.errors)
+
+        data = deepcopy(self.opened(choice).initial)
+        data["kind"] = "number"
+        data["max_points"] = ""
+        del data["answer"]
+        editor = self.bound(choice, data)
+        self.assertFalse(editor.is_valid())
+        self.assertNotEqual(editor.answer["answer"].value(), "opt_b")
+        self.assertIn("answer", editor.answer.errors)
+
+        extended = self.save_example(EXTENDED_CARD)
+        data = deepcopy(self.opened(extended).initial)
+        data["has_final_answer"] = "no"
+        del data["answer"]
+        payload = self.assert_valid(self.bound(extended, data))
+        self.assertIsNone(payload["key"])
+        self.assertNotIn("options", payload["content"])
+
+    def test_duplicate_refs_are_reported_without_writing(self):
+        choice = self.save_example(CHOICE_CARD)
+        data = deepcopy(self.opened(choice).initial)
+        data["options"][2]["ref"] = "opt_a"
+        data["source"] = " "
+        expected = deepcopy(data)
+        editor = self.bound(choice, data)
+        self.assertFalse(editor.is_valid())
+        self.assertTrue(editor.metadata.errors.get("source"))
+        self.assertTrue(editor.forms["content.options[2]"].errors.get("__all__"))
+        self.assertEqual(editor.data, expected)
+
+        matching = self.save_example(MATCHING_CARD)
+        data = deepcopy(self.opened(matching).initial)
+        data["elements"][2]["ref"] = "elem_a"
+        expected = deepcopy(data)
+        editor = self.bound(matching, data)
+        self.assertFalse(editor.is_valid())
+        self.assertTrue(editor.forms["content.elements[2]"].errors.get("__all__"))
+        self.assertEqual(editor.data, expected)
+        self.assertEqual(Task.objects.count(), 2)
+
+    def test_duplicate_slot_across_sections_is_reported_on_block(self):
+        task = self.save_example(PROOF_CARD)
+        data = deepcopy(self.opened(task).initial)
+        data["solution"].append(
+            {"type": "image", "slot": "triangle_abc", "alt": "Дубликат"}
+        )
+        files_before = self.all_files()
+        links_before = dict(task.asset_links.values_list("slot", "asset_id"))
+        editor = self.bound(
+            task, data,
+            files={"content.solution[4]": uploaded(make_image())},
+        )
+        self.assertFalse(editor.is_valid())
+        self.assertIn("slot", editor.forms["content.solution[4]"].errors)
+        self.assertEqual(dict(task.asset_links.values_list("slot", "asset_id")), links_before)
+        self.assertEqual(self.all_files(), files_before)
+
+    def test_foreign_slot_with_new_file_is_rejected(self):
+        foreign = self.save_example(CHOICE_CARD, actor=self.other_teacher)
+        foreign_links = dict(foreign.asset_links.values_list("slot", "asset_id"))
+        task = self.save_example(PROOF_CARD)
+        data = deepcopy(self.opened(task).initial)
+        data["statement"][3]["slot"] = "graph_a"
+        files_before = self.all_files()
+        editor = self.bound(
+            task, data,
+            files={"content.statement[3]": uploaded(make_image())},
+        )
+        self.assertFalse(editor.is_valid())
+        self.assertIn("upload", editor.forms["content.statement[3]"].errors)
+        self.assertEqual(dict(foreign.asset_links.values_list("slot", "asset_id")), foreign_links)
+        self.assertEqual(Task.objects.get(pk=task.pk).content, PROOF_CARD["content"])
+        self.assertEqual(self.all_files(), files_before)
+
+    def test_max_points_postgres_integer_boundary(self):
+        task = self.save_example(EXTENDED_CARD)
+        data = deepcopy(self.opened(task).initial)
+        data["max_points"] = str(2147483647)
+        payload = self.assert_valid(self.bound(task, data))
+        self.assertEqual(payload["max_points"], 2147483647)
+        updated = bank.update_task(actor=self.teacher, task_id=task.pk, **payload)
+        self.assertEqual(updated.max_points, 2147483647)
+
+        data = deepcopy(self.opened(updated).initial)
+        data["max_points"] = str(2147483648)
+        editor = self.bound(updated, data)
+        self.assertFalse(editor.is_valid())
+        self.assertIn("max_points", editor.metadata.errors)
+        self.assertIn("max_points", editor.errors)
+        self.assertEqual(Task.objects.get(pk=task.pk).max_points, 2147483647)
+
+        card = card_copy(EXTENDED_CARD)
+        overrides = task_data(**card)
+        overrides["max_points"] = 2147483648
+        with self.assertRaises(ValidationError) as caught:
+            bank.update_task(
+                actor=self.teacher, task_id=task.pk, topic=self.topic, **overrides
+            )
+        self.assertIn("max_points", caught.exception.message_dict)
+        self.assertEqual(Task.objects.get(pk=task.pk).max_points, 2147483647)
+
+        data["max_points"] = "2"
+        self.assertEqual(self.bound(updated, data).is_valid(), True)
 
     def test_edit_access_and_foreign_image_reference(self):
         personal = self.save_example(PROOF_CARD)
