@@ -39,6 +39,22 @@
     }
   }
 
+  function renderFormula(latex, target, displayMode) {
+    if (!window.katex || typeof window.katex.render !== "function") {
+      throw new Error("Библиотека KaTeX не загружена.");
+    }
+    window.katex.render(latex, target, {
+      displayMode: displayMode,
+      throwOnError: true,
+      trust: false,
+      output: "htmlAndMathml",
+      maxExpand: 1000,
+      maxSize: 10,
+      globalGroup: false,
+      macros: {}
+    });
+  }
+
   function showError(element, latex) {
     element.classList.remove("task-math--scroll");
     element.classList.add("task-math--error");
@@ -76,16 +92,7 @@
 
     var target = document.createElement("span");
     try {
-      window.katex.render(latex, target, {
-        displayMode: displayMode,
-        throwOnError: true,
-        trust: false,
-        output: "htmlAndMathml",
-        maxExpand: 1000,
-        maxSize: 10,
-        globalGroup: false,
-        macros: {}
-      });
+      renderFormula(latex, target, displayMode);
     } catch (error) {
       showError(element, latex);
       return;
@@ -133,7 +140,11 @@
     window.addEventListener("load", refit);
   }
 
-  window.ZadachnikDisplay = { render: render, refit: refit };
+  window.ZadachnikDisplay = {
+    render: render,
+    refit: refit,
+    renderFormula: renderFormula
+  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

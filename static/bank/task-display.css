@@ -15,6 +15,7 @@
 
 .task-blocks .task-math--inline {
   display: inline;
+  white-space: nowrap;
 }
 
 .task-blocks .task-math--inline.task-math--scroll {

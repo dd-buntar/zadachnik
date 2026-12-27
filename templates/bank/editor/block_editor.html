@@ -1,0 +1,58 @@
+{% with uid=field_name|slugify|default:"blocks" %}
+<div class="task-editor" data-task-editor data-field="{{ field_name }}" role="group" aria-label="{{ label }}">
+  <p class="te-hint" data-initial-error role="alert" tabindex="-1"{% if not initial_error %} hidden{% endif %}>{% if initial_error %}{{ initial_error }} Восстановите данные перед отправкой формы.{% endif %}</p>
+  {% if not initial_error %}
+  <div class="te-toolbar" role="toolbar" aria-label="Добавить блок: {{ label }}">
+    <button type="button" class="te-tool" data-action="add-text">Текст</button>
+    <button type="button" class="te-tool" data-action="add-formula"><span class="te-formula-mark" aria-hidden="true">ƒx</span>Формула</button>
+    <span class="te-toolbar-spacer"></span>
+    <button type="button" class="te-tool te-toggle" data-action="toggle-blocks" aria-expanded="false">Развернуть блоки для правки</button>
+  </div>
+  <div class="te-blocks" data-blocks>
+    <div class="te-static" data-static>
+      {% for block in blocks %}
+        {% if block.type == "text" %}<span class="te-static-text">{{ block.value }}</span>
+        {% elif block.type == "latex" %}<span class="te-static-math"><code>{{ block.value }}</code></span>
+        {% elif block.type == "image" %}<figure class="te-static-image" data-image-slot="{{ block.slot }}"><span class="te-image-label">Иллюстрация:</span> <span class="te-image-alt">{{ block.alt }}</span></figure>{% endif %}
+      {% empty %}
+        <span class="te-static-empty">Поле пока не заполнено.</span>
+      {% endfor %}
+    </div>
+  </div>
+  <p class="te-hint" id="te-hint-{{ uid }}" data-hint role="status" aria-live="polite" hidden></p>
+  <p class="te-instructions">Нажмите на текст или формулу для правки. Для вставки формулы поставьте курсор в текст и нажмите «Формула» или Alt+=.</p>
+  <input type="hidden" name="{{ field_name }}" value="{{ payload }}" data-payload>
+  <dialog class="te-dialog" data-formula-dialog aria-labelledby="te-dialog-title-{{ uid }}">
+    <div class="te-dialog-form" data-formula-form>
+      <div class="te-dialog-head">
+        <h2 id="te-dialog-title-{{ uid }}" data-dialog-title>Формула</h2>
+      </div>
+      <div class="te-dialog-body">
+        <label class="te-field">
+          <span class="te-label">Запись LaTeX</span>
+          <textarea class="te-source" data-formula-source rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Например, \frac{1}{2}"></textarea>
+        </label>
+        <p class="te-field-error" id="te-error-{{ uid }}" data-formula-error role="alert" hidden></p>
+        <div class="te-preview-section">
+          <span class="te-label">Результат</span>
+          <div class="te-preview task-blocks" data-formula-preview>
+            <span class="te-preview-empty" data-preview-empty>Введите формулу, чтобы увидеть результат.</span>
+          </div>
+        </div>
+        <fieldset class="te-placement">
+          <legend class="te-label">Расположение</legend>
+          <label><input type="radio" name="placement-{{ uid }}" value="inline" data-placement-inline checked> Внутри текста</label>
+          <label><input type="radio" name="placement-{{ uid }}" value="display" data-placement-display> Отдельной строкой</label>
+        </fieldset>
+      </div>
+      <div class="te-dialog-actions">
+        <button type="button" class="te-button" data-formula-cancel>Отмена</button>
+        <button type="button" class="te-button te-button--primary" data-formula-confirm disabled>Вставить формулу</button>
+      </div>
+    </div>
+  </dialog>
+  {% else %}
+  <input type="hidden" name="{{ field_name }}" value="" data-payload>
+  {% endif %}
+</div>
+{% endwith %}
