@@ -1,0 +1,91 @@
+.bank-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+  margin-bottom: .65rem;
+}
+
+.bank-filters .field { min-width: 0; margin-bottom: 0; }
+.bank-title { margin: .65rem 0; font-size: 1.65rem; }
+.bank-list { list-style: none; padding: 0; }
+.bank-entry {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.bank-back + .bank-entry { margin-top: .4rem; }
+.bank-back + .bank-entry .task-content-section:first-child { padding-top: .6rem; }
+
+.bank-card-header, .bank-card-footer, .bank-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .35rem .85rem;
+}
+
+.bank-card-header h1, .bank-card-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.bank-card-header h1 { font-size: 1.35rem; }
+
+.bank-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  padding: .15rem .55rem;
+  border-radius: 1rem;
+  font-size: .9rem;
+  font-weight: 650;
+}
+
+.bank-badge--shared { background: #eaf2f8; color: #154866; }
+.bank-badge--personal { background: #e8f5ec; color: #16603b; }
+.bank-badge svg {
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bank-open {
+  margin-inline-start: auto;
+  padding: .25rem .4rem;
+  border-radius: .3rem;
+  color: var(--accent-dark);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.bank-open:hover { background: #eaf2f8; text-decoration: underline; }
+.bank-open:focus-visible, .bank-pagination a:focus-visible {
+  outline: 2px solid var(--accent-dark);
+  outline-offset: 2px;
+}
+
+.bank-meta, .bank-card-footer {
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+.bank-meta { margin: .25rem 0 .65rem; }
+.bank-card-footer {
+  margin-top: .75rem;
+  padding-top: .55rem;
+  border-top: 1px solid var(--border);
+}
+.bank-source { white-space: pre-wrap; }
+.bank-pagination { justify-content: center; }
+
+@media (max-width: 390px) {
+  .bank-entry { padding: .7rem; }
+  .bank-entry .task-content-section { padding: .65rem; }
+}

@@ -6,6 +6,23 @@ from .models import Task, Topic
 from .validators import TEST_KINDS, validate_task_metadata
 
 
+class TaskFilterForm(forms.Form):
+    grade = forms.ChoiceField(label="Класс", required=False,
+                              choices=[("", "Все классы"), ("9", "9"), ("11", "11")])
+    topic = forms.ModelChoiceField(label="Тема", required=False, empty_label="Все темы",
+                                   queryset=Topic.objects.order_by("name", "pk"))
+    kind = forms.ChoiceField(label="Тип задания", required=False,
+                             choices=[("", "Все типы"), *Task.Kind.choices])
+
+    def selected_filters(self):
+        if not self.is_valid():
+            return {}
+        return {
+            field: value.pk if field == "topic" else value
+            for field, value in self.cleaned_data.items() if value
+        }
+
+
 class TaskMetadataForm(forms.Form):
     topic = forms.ModelChoiceField(label="Тема", queryset=Topic.objects.order_by("name"))
     grade = forms.IntegerField(label="Класс")

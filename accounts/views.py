@@ -123,7 +123,7 @@ def _access_denied_response(request, exc):
     raise PermissionDenied("Доступ запрещён.")
 
 
-def _require_http_access(request, action, student=None):
+def require_http_access(request, action, student=None):
     try:
         return require_access(request.user, action, student=student), None
     except AccessDenied as exc:
@@ -139,7 +139,7 @@ def _private_response(response):
 
 @require_safe
 def student_list_view(request):
-    access, denied = _require_http_access(request, AccessAction.MANAGE_STUDENTS)
+    access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS)
     if denied:
         return denied
     students = list_teacher_students(access.user)
@@ -160,7 +160,7 @@ def _render_student_create(request, form, token, *, status=200):
 @sensitive_post_parameters()
 @sensitive_variables()  # Готовый HTML с паролем попадает и в локальные переменные Django.
 def student_create_view(request):
-    access, denied = _require_http_access(request, AccessAction.MANAGE_STUDENTS)
+    access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS)
     if denied:
         return denied
 
@@ -208,7 +208,7 @@ def student_create_view(request):
 
 @require_safe
 def student_home_view(request):
-    access, denied = _require_http_access(request, AccessAction.STUDENT_CABINET)
+    access, denied = require_http_access(request, AccessAction.STUDENT_CABINET)
     if denied:
         return denied
     return render(request, "accounts/student_home.html", {"student": access.student})
@@ -247,7 +247,7 @@ def change_password_view(request):
 @sensitive_post_parameters()
 @sensitive_variables()
 def reset_password_view(request, student_id):
-    access, denied = _require_http_access(request, AccessAction.MANAGE_STUDENTS, student_id)
+    access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS, student_id)
     if denied:
         return denied
     purpose = f"student_password_reset:{student_id}"

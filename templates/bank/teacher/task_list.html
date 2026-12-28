@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Банк заданий — Задачник.{% endblock %}
+{% block extra_head %}
+  {% include "bank/display/assets.html" %}
+  <link rel="stylesheet" href="{% static 'bank/teacher-bank.css' %}">
+{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет учителя"><a href="{% url 'accounts:student_list' %}">Мои ученики</a></nav>
+  <h1 class="bank-title">Банк заданий</h1>
+  <form method="get" action="{% url 'bank:task_list' %}">
+    <div class="bank-filters">
+      {% for field in filters %}
+        <div class="field">{{ field.label_tag }} {{ field }} {{ field.errors }}</div>
+      {% endfor %}
+    </div>
+    <button class="button" type="submit">Применить фильтры</button>
+    <a class="button button-secondary" href="{% url 'bank:task_list' %}">Сбросить фильтры</a>
+  </form>
+
+  {% if rows %}
+    <ul class="bank-list" role="list">
+      {% for row in rows %}
+        <li>{% include "bank/teacher/_task_card.html" with card=row query=query in_list=True only %}</li>
+      {% endfor %}
+    </ul>
+    {% if page.paginator.num_pages > 1 %}
+      <nav class="bank-pagination" aria-label="Страницы банка">
+        {% if page.has_previous %}
+          <a rel="prev" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.previous_page_number }}">← Предыдущая</a>
+        {% endif %}
+        <span>Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+        {% if page.has_next %}
+          <a rel="next" href="?{% if filter_query %}{{ filter_query }}&amp;{% endif %}page={{ page.next_page_number }}">Следующая →</a>
+        {% endif %}
+      </nav>
+    {% endif %}
+  {% elif bank_is_empty %}
+    <p>Пока нет доступных заданий.</p>
+  {% elif not filters.errors %}
+    <p>По выбранным фильтрам заданий нет.</p>
+  {% endif %}
+{% endblock %}

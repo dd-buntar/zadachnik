@@ -275,8 +275,9 @@
 
     function previewSection(parent, label) {
       const section = document.createElement("fieldset");
-      section.className = "ta-section";
+      section.className = "ta-section task-content-section";
       const legend = document.createElement("legend");
+      legend.className = "task-content-heading";
       legend.textContent = label;
       section.append(legend);
       parent.append(section);
@@ -299,7 +300,7 @@
       if (!draft.options.length) section.append("Варианты пока не добавлены.");
       draft.options.forEach((row, index) => {
         const item = document.createElement("div");
-        item.className = "ta-row ta-preview-choice";
+        item.className = "ta-row ta-preview-choice task-content-row task-content-item";
         const radio = document.createElement("input");
         radio.type = "radio";
         radio.name = `preview-choice-${formIndex}`;
@@ -325,7 +326,7 @@
       const appendItem = (section, editor, marker) => {
         const item = document.createElement("div");
         const label = document.createElement("span");
-        item.className = "ta-row ta-preview-match-item";
+        item.className = "ta-row ta-preview-match-item task-content-row task-content-item";
         label.textContent = `${marker})`;
         item.append(label, previewBlocks(editor));
         section.append(item);

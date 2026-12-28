@@ -83,3 +83,71 @@
 .task-blocks .task-image span {
   color: var(--muted, #5f6b7a);
 }
+
+.task-author .ta-section, .task-content-section {
+  min-width: 0;
+  padding: .8rem 1rem 1rem;
+  border: 1px solid #d6dfed;
+  border-radius: .75rem;
+  background: #fff;
+}
+
+.task-content-heading {
+  margin: 0 0 .5rem;
+  font-size: 1em;
+  font-weight: 650;
+}
+
+.task-author .ta-row, .task-content-row {
+  min-width: 0;
+  border: 1px solid #d6dfed;
+  border-radius: .5rem;
+  padding: .65rem;
+  background: #f7f9fd;
+}
+
+.task-content-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .55rem;
+}
+
+.task-content-item .task-blocks > :first-child {
+  margin-top: 0;
+}
+
+.task-content,
+.task-content-groups,
+.task-content-list {
+  display: grid;
+  gap: .65rem;
+}
+
+.task-content-groups--matching {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+}
+
+.task-content-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-content-list--graphs {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+
+.task-content-list--compact {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  align-items: start;
+}
+
+.task-content-list--graphs .task-content-item {
+  display: block;
+}
+
+.task-content-note {
+  margin: .65rem 0 0;
+}

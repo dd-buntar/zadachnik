@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Задание №{{ card.pk }} — Задачник.{% endblock %}
+{% block extra_head %}
+  {% include "bank/display/assets.html" %}
+  <link rel="stylesheet" href="{% static 'bank/teacher-bank.css' %}">
+{% endblock %}
+{% block content %}
+  <nav class="bank-back" aria-label="Кабинет учителя">
+    <a href="{% url 'bank:task_list' %}{% if query %}?{{ query }}{% endif %}#task-{{ card.pk }}">← К списку заданий</a>
+  </nav>
+  {% include "bank/teacher/_task_card.html" with card=card in_list=False only %}
+{% endblock %}

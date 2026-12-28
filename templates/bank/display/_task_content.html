@@ -1,0 +1,42 @@
+{% load bank_display %}
+<div class="task-content">
+  <section class="task-content-section">
+    <{{ heading }} class="task-content-heading">Условие</{{ heading }}>
+    {% render_blocks card.statement card.images lazy_images %}
+    {% if card.proof %}
+      <p class="task-content-note">Запишите доказательство. Конечный ответ не требуется.</p>
+    {% endif %}
+  </section>
+  {% if card.options or card.elements %}
+    <div class="task-content-groups{% if card.elements %} task-content-groups--matching{% endif %}">
+      {% if card.elements %}
+        <section class="task-content-section">
+          <{{ heading }} class="task-content-heading">Элементы соответствия</{{ heading }}>
+          <ul class="task-content-list" role="list">
+            {% for item in card.elements %}
+              <li class="task-content-row task-content-item">
+                <span>{{ item.marker }})</span>
+                {% render_blocks item.blocks card.images lazy_images %}
+              </li>
+            {% endfor %}
+          </ul>
+        </section>
+      {% endif %}
+      {% if card.options %}
+        <section class="task-content-section">
+          <{{ heading }} class="task-content-heading">
+            {% if card.combinations %}Выберите одну комбинацию ответов на все подпункты{% else %}Варианты ответа{% endif %}
+          </{{ heading }}>
+          <ol class="task-content-list{% if card.graph_options %} task-content-list--graphs{% elif card.compact_options %} task-content-list--compact{% endif %}" role="list">
+            {% for item in card.options %}
+              <li class="task-content-row task-content-item">
+                <span>{{ item.marker }})</span>
+                {% render_blocks item.blocks card.images lazy_images %}
+              </li>
+            {% endfor %}
+          </ol>
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
