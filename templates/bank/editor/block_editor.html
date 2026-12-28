@@ -5,6 +5,7 @@
   <div class="te-toolbar" role="toolbar" aria-label="Добавить блок: {{ label }}">
     <button type="button" class="te-tool" data-action="add-text">Текст</button>
     <button type="button" class="te-tool" data-action="add-formula"><span class="te-formula-mark" aria-hidden="true">ƒx</span>Формула</button>
+    <button type="button" class="te-tool" data-action="add-image">Рисунок</button>
     <span class="te-toolbar-spacer"></span>
     <button type="button" class="te-tool te-toggle" data-action="toggle-blocks" aria-expanded="false">Развернуть блоки для правки</button>
   </div>
@@ -13,7 +14,7 @@
       {% for block in blocks %}
         {% if block.type == "text" %}<span class="te-static-text">{{ block.value }}</span>
         {% elif block.type == "latex" %}<span class="te-static-math"><code>{{ block.value }}</code></span>
-        {% elif block.type == "image" %}<figure class="te-static-image" data-image-slot="{{ block.slot }}"><span class="te-image-label">Иллюстрация:</span> <span class="te-image-alt">{{ block.alt }}</span></figure>{% endif %}
+        {% elif block.type == "image" %}<figure class="te-static-image" data-image-slot="{{ block.slot }}" aria-label="Рисунок {{ block.slot }}"></figure>{% endif %}
       {% empty %}
         <span class="te-static-empty">Поле пока не заполнено.</span>
       {% endfor %}

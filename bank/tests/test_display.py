@@ -10,12 +10,12 @@ from bank.display import display_blocks
 from bank.tests.card_examples import ALL_CARDS, CHOICE_CARD, EXTENDED_CARD, card_copy
 
 RENDER_TEMPLATE = Template(
-    '{% load bank_display %}{% render_blocks blocks %}'
+    "{% load bank_display %}{% render_blocks blocks image_sources=sources %}"
 )
 
 
-def render_blocks(blocks):
-    return RENDER_TEMPLATE.render(Context({"blocks": blocks}))
+def render_blocks(blocks, sources=None):
+    return RENDER_TEMPLATE.render(Context({"blocks": blocks, "sources": sources}))
 
 
 def latex_attribute(value):
@@ -129,10 +129,21 @@ class RenderBlocksTests(SimpleTestCase):
         html = render_blocks(blocks)
 
         self.assertIn('data-image-slot="graph_a"', html)
-        self.assertIn("Прямая &lt;на рисунке&gt;", html)
+        self.assertIn("Рисунок недоступен.", html)
+        self.assertNotIn("Прямая", html)
+        self.assertNotIn("<figcaption", html)
         self.assertNotIn("secret.png", html)
         self.assertNotIn("asset_id", html)
         self.assertNotIn("example.invalid", html)
+
+    def test_image_with_separate_source_uses_description_only_as_alt(self):
+        html = render_blocks(
+            [{"type": "image", "slot": "graph", "alt": "График <x>"}],
+            {"graph": "/authorized/graph"},
+        )
+        self.assertIn('<img src="/authorized/graph" alt="График &lt;x&gt;">', html)
+        self.assertNotIn("<figcaption", html)
+        self.assertEqual(html.count("График"), 1)
 
     def test_component_ignores_whole_card_and_author_data(self):
         card = card_copy(CHOICE_CARD)
@@ -230,14 +241,18 @@ class RenderBlocksTests(SimpleTestCase):
                             if item["id"] == element_id
                         )
 
-                    html = render_blocks(blocks)
+                    sources = {
+                        block["slot"]: f'/authorized/{block["slot"]}'
+                        for block in blocks if block["type"] == "image"
+                    }
+                    html = render_blocks(blocks, sources)
                     for block in blocks:
                         if block["type"] == "latex":
                             self.assertIn(latex_attribute(block["value"]), html)
                         elif block["type"] == "text":
                             self.assertIn(escape(block["value"]), html)
                         else:
-                            self.assertIn(escape(block["alt"]), html)
+                            self.assertIn(f'alt="{escape(block["alt"])}"', html)
                             self.assertIn(
                                 f'data-image-slot="{block["slot"]}"', html
                             )

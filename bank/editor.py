@@ -70,7 +70,9 @@ class TaskEditor:
     explicitly empty answer cannot.
     """
 
-    def __init__(self, data=None, *, files=None, task=None, actor=None):
+    def __init__(
+        self, data=None, *, files=None, task=None, actor=None, expected_replacements=(),
+    ):
         if task is not None:
             self._require_edit_access(actor, task)
         self.task = task
@@ -78,6 +80,7 @@ class TaskEditor:
         self.data = self.initial if data is None else data
         self.is_bound = data is not None
         self.files = {} if files is None else files
+        self.expected_replacements = frozenset(expected_replacements)
         self.forms = {}
         self._section_errors = {}
         self._block_types = {}
@@ -278,9 +281,13 @@ class TaskEditor:
             link.slot: link.asset for link in self.task.asset_links.select_related("asset")
         }
         images, assets = {}, {}
+        pending_replacements = set(self.expected_replacements)
 
         def pack_blocks(forms):
-            return [self._pack_block(form, old_slots, images, assets) for form in forms]
+            return [
+                self._pack_block(form, old_slots, images, assets, pending_replacements)
+                for form in forms
+            ]
 
         content = {"version": SUPPORTED_CONTENT_VERSION}
         for section, forms in self.sections.items():
@@ -303,17 +310,22 @@ class TaskEditor:
         else:
             key = self._single_key(option_ids)
 
+        if pending_replacements:
+            self._section_errors.setdefault("content", []).append(
+                "Ожидаемая замена рисунка не относится к редактируемой карточке."
+            )
+
         try:
             card = validate_task_definition(kind=kind, content=content, key=key)
         except ValidationError as exc:
             self._definition_errors(exc, element_forms)
             return None
-        if any(form.errors for form in self.forms.values()):
+        if self._section_errors or any(form.errors for form in self.forms.values()):
             return None
         return {**metadata, "content": card.content, "key": card.key, "assets": assets, "images": images}
 
     @staticmethod
-    def _pack_block(form, old_slots, images, assets):
+    def _pack_block(form, old_slots, images, assets, pending_replacements):
         row = form.cleaned_data
         kind = row["type"]
         if kind == "text":
@@ -322,6 +334,8 @@ class TaskEditor:
             return {"type": kind, "value": row["value"], "display": row["display"]}
 
         slot = row["slot"] or f"img_{uuid4().hex}"
+        expects_replacement = row["slot"] in pending_replacements
+        pending_replacements.discard(row["slot"])
         if row["slot"] and slot not in old_slots:
             form.add_error(
                 "upload",
@@ -329,6 +343,10 @@ class TaskEditor:
             )
         elif row["upload"] is not None:
             images[slot] = row["upload"]
+        elif expects_replacement:
+            form.add_error(
+                "upload", "Файл замены рисунка не передан. Выберите файл повторно."
+            )
         elif slot in old_slots:
             assets[slot] = old_slots[slot]
         else:

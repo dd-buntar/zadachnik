@@ -296,9 +296,9 @@ def _validate_blocks(value, path, errors, slots):
             else:
                 slots.add(slot)
             alt = block.get("alt")
-            if not _is_string(alt) or not alt.strip():
+            if not _is_string(alt):
                 errors.add_content(
-                    f"{block_path}.alt", "Укажите текстовое описание изображения."
+                    f"{block_path}.alt", "Описание изображения должно быть строкой."
                 )
 
 

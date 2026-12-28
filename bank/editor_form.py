@@ -81,7 +81,36 @@ def decode_task_form(post):
     return data
 
 
-def author_form_context(editor):
+def decode_task_files(files):
+    """Map uploaded multipart fields by block path, never by file name."""
+    if files is None:
+        return {}
+    result = {}
+    for name in files:
+        if type(name) is not str or not name:
+            raise ValueError("Не удалось прочитать файлы формы задания.")
+        values = files.getlist(name) if hasattr(files, "getlist") else [files[name]]
+        if len(values) != 1:
+            raise ValueError("Файл передан для блока повторно.")
+        result[name] = values[0]
+    return result
+
+
+def decode_replacement_slots(post):
+    """Read the slot labels whose saved illustration is expected to be replaced."""
+    raw = post.get("replacement_slots", "")
+    if raw == "":
+        return set()
+    try:
+        slots = decode_editor_json(raw)
+    except ValueError as exc:
+        raise ValueError("Не удалось прочитать ожидаемые замены рисунков.") from exc
+    if type(slots) is not list or any(type(slot) is not str for slot in slots):
+        raise ValueError("Не удалось прочитать ожидаемые замены рисунков.")
+    return set(slots)
+
+
+def author_form_context(editor, image_sources=None):
     """Render only an already opened/bound author editor, including its answer."""
     data = editor.data
     scenario = data.get("kind", "number")
@@ -108,6 +137,7 @@ def author_form_context(editor):
             if scenario in _OPTION_SCENARIOS else {}
         ),
         "errors": list(_author_errors(errors)),
+        "image_sources": dict(image_sources or {}),
     }
 
 

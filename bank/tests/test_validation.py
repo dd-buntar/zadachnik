@@ -189,8 +189,23 @@ class GeneralValidationTests(SimpleTestCase):
         card["content"]["solution"][2]["slot"] = "same"
         self.assertInvalid(card)
         card = card_copy(CHOICE_CARD)
-        card["content"]["options"][0]["blocks"][1]["alt"] = "  "
-        self.assertInvalid(card)
+        card["content"]["options"][0]["blocks"][1]["alt"] = ""
+        validate_task_definition(**card)
+        del card["content"]["options"][0]["blocks"][1]["alt"]
+        self.assertInvalid(card, "content")
+        card = card_copy(CHOICE_CARD)
+        card["content"]["options"][0]["blocks"][1]["alt"] = 12
+        self.assertInvalid(card, "content")
+
+    def test_statement_can_contain_only_images_without_descriptions(self):
+        card = card_copy(NUMBER_CARD)
+        statement = []
+        card["content"]["statement"] = statement
+        self.assertInvalid(card, "content")
+        for slot in ("first", "second"):
+            statement.append({"type": "image", "slot": slot, "alt": ""})
+            validated = validate_task_definition(**card)
+            self.assertEqual(validated.content["statement"], statement)
 
 
 class ChoiceAndMatchingTests(SimpleTestCase):

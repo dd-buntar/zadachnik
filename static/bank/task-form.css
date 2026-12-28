@@ -12,6 +12,21 @@
   font-weight: 650;
 }
 
+.task-author fieldset.ta-section > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 .5rem;
+  padding: 0;
+}
+
+.task-author fieldset.ta-section > legend ~ * {
+  clear: left;
+}
+
+.task-author fieldset.ta-section > label {
+  display: block;
+}
+
 .task-author summary {
   cursor: pointer;
 }

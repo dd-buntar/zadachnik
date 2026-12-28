@@ -1,7 +1,7 @@
 {% load bank_editor %}
 <div class="task-author" data-task-form>
   {% if errors %}
-  <div class="ta-errors" role="alert">
+  <div class="ta-errors" data-task-errors role="alert">
     <strong>Исправьте ошибки в задании</strong>
     <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
   </div>
@@ -66,6 +66,7 @@
   {% endfor %}
 
   {{ answer_rows|json_script }}
+  {{ image_sources|json_script:"task-image-sources" }}
   <template data-editor-row>
     <div class="ta-row">
       <div class="ta-row-header">

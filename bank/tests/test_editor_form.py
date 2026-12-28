@@ -1,12 +1,19 @@
 import json
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.template import Context, Template
+from django.utils.datastructures import MultiValueDict
 from django.test import SimpleTestCase, TestCase
 
 import bank
 from bank.editor import TaskEditor
 from bank.editor_blocks import encode_block_payload
-from bank.editor_form import BLOCK_LABELS, author_form_context, decode_task_form
+from bank.editor_form import (
+    BLOCK_LABELS,
+    author_form_context,
+    decode_task_files,
+    decode_task_form,
+)
 from bank.models import Task, Topic
 from bank.tests.card_examples import ALL_CARDS, CHOICE_CARD, MATCHING_CARD, card_copy
 from bank.tests.helpers import TemporaryStorageMixin
@@ -56,6 +63,29 @@ class AuthorFormTransportTests(SimpleTestCase):
         for malformed in ('{"options":[null]}', '{"options":[{"ref":"new-1","blocks":[null]}]}', "false"):
             with self.subTest(malformed=malformed), self.assertRaisesRegex(ValueError, "содержимое формы"):
                 decode_task_form({**post, "answer_rows": malformed})
+
+    def test_uploaded_files_map_by_block_path_not_shared_file_name(self):
+        first = SimpleUploadedFile("same.png", b"first-image", content_type="image/png")
+        second = SimpleUploadedFile("same.png", b"second-image", content_type="image/png")
+        files = MultiValueDict({
+            "content.statement[1]": [first],
+            "content.options[0].blocks[2]": [second],
+        })
+        decoded = decode_task_files(files)
+        self.assertEqual(
+            set(decoded),
+            {"content.statement[1]", "content.options[0].blocks[2]"},
+        )
+        self.assertIs(decoded["content.statement[1]"], first)
+        self.assertIs(decoded["content.options[0].blocks[2]"], second)
+        self.assertEqual(decode_task_files(None), {})
+        with self.assertRaisesRegex(ValueError, "повторно"):
+            decode_task_files(MultiValueDict({
+                "content.statement[1]": [
+                    SimpleUploadedFile("a.png", b"a", content_type="image/png"),
+                    SimpleUploadedFile("b.png", b"b", content_type="image/png"),
+                ],
+            }))
 
 
 class AuthorFormIntegrationTests(TemporaryStorageMixin, TestCase):

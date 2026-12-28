@@ -209,6 +209,7 @@ class BlockEditorTemplateTests(SimpleTestCase):
         for text in (
             "Текст",
             "Формула",
+            "Рисунок",
             "Конструктор",
             "Пример с корнем",
             "Отменить действие",
@@ -223,6 +224,7 @@ class BlockEditorTemplateTests(SimpleTestCase):
         for marker in (
             'data-action="add-text"',
             'data-action="add-formula"',
+            'data-action="add-image"',
             'data-action="toggle-blocks"',
             'data-formula-dialog',
             'data-builder',
@@ -249,6 +251,11 @@ class BlockEditorTemplateTests(SimpleTestCase):
         self.assertNotIn("secret.png", rendered)
         self.assertNotIn("example.invalid", rendered)
         self.assertNotIn('type="file"', rendered)
+        self.assertNotIn("<figcaption", rendered)
+        self.assertNotIn("te-image-alt", rendered)
+        self.assertNotIn("te-image-label", rendered)
+        self.assertNotIn("Иллюстрация:", rendered)
+        self.assertNotIn("описание не заполнено", rendered)
         self.assertIn(" \n\t", rendered)
 
         payload = decode_rendered_payload(rendered)
@@ -385,7 +392,6 @@ class EditorAssetsTests(SimpleTestCase):
             "XMLHttpRequest",
             "WebSocket",
             "FileReader",
-            "URL.createObjectURL",
             "parseLatex",
         ):
             self.assertNotIn(unsafe, js)
@@ -399,11 +405,31 @@ class EditorAssetsTests(SimpleTestCase):
             "event.altKey",
             'event.code === "Equal"',
             'data-action="add-formula"',
+            'data-action="add-image"',
+            "URL.createObjectURL",
+            "URL.revokeObjectURL",
+            "collectFiles",
+            "collectReplacementSlots",
+            "readImageSources",
+            "data-image-source",
+            "data-image-input",
+            "image/png,image/jpeg",
             "Развернуть блоки для правки",
             "Собрать строку",
             "Между формулами остались только пробелы",
         ):
             self.assertIn(required, js)
+        for caption in (
+            "<figcaption",
+            "te-image-alt",
+            "te-image-label",
+            "Выбранный рисунок",
+            "Сохранённый рисунок",
+            "описание не заполнено",
+            "Добавить текст…",
+            "Предпросмотр выбранного рисунка",
+        ):
+            self.assertNotIn(caption, js)
 
         self.assertNotIn("http://", js.replace('"http://www.w3.org/2000/svg"', ""))
         self.assertNotIn("https://", js)
@@ -418,9 +444,19 @@ class EditorAssetsTests(SimpleTestCase):
             "overflow-x: auto",
             ".te-block--latex .te-formula-button",
             ".te-run-formula .task-math--error",
+            ".te-image-preview",
+            ".te-file-label",
+            ".te-image-input",
             "@media (max-width: 700px)",
         ):
             self.assertIn(required, css)
+        for caption in (
+            "figcaption",
+            ".te-image-alt",
+            ".te-image-label",
+            ".te-placeholder",
+        ):
+            self.assertNotIn(caption, css)
         self.assertNotIn("url(", css)
 
 

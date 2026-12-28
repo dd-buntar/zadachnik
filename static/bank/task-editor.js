@@ -111,8 +111,89 @@
     return span;
   }
 
-  function setImageAltText(node, alt) {
-    node.textContent = alt !== "" ? alt : "описание не заполнено";
+  function readImageSources(root) {
+    var author = root.closest("[data-task-form]");
+    var source = author && author.querySelector("#task-image-sources");
+    try {
+      return source ? JSON.parse(source.textContent) || {} : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function releasePreviewUrl(block) {
+    if (
+      block.previewUrl &&
+      window.URL &&
+      typeof window.URL.revokeObjectURL === "function"
+    ) {
+      try {
+        window.URL.revokeObjectURL(block.previewUrl);
+      } catch (error) {
+        // The preview URL can already be released by the browser.
+      }
+    }
+    block.previewUrl = null;
+  }
+
+  function releaseImageFile(block) {
+    releasePreviewUrl(block);
+    block.file = null;
+  }
+
+  function imageFigureState(block) {
+    if (block.file) {
+      return "selected";
+    }
+    return block.slot ? "saved" : "new";
+  }
+
+  function showImageUnavailable(figure) {
+    figure.replaceChildren();
+    figure.setAttribute("data-image-unavailable", "");
+    figure.textContent = "Рисунок недоступен.";
+  }
+
+  function createImageElement(figure, src, block, marker) {
+    var image = document.createElement("img");
+    image.className = "te-image-preview";
+    image.src = src;
+    image.alt = block.alt;
+    image.setAttribute(marker, "");
+    image.addEventListener("error", function () {
+      if (figure.contains(image)) {
+        showImageUnavailable(figure);
+      }
+    });
+    figure.appendChild(image);
+  }
+
+  function fillImageFigure(figure, block, sources) {
+    figure.replaceChildren();
+    figure.className = "te-image-placeholder";
+    figure.setAttribute("data-image-slot", block.slot);
+    figure.setAttribute("data-image-state", imageFigureState(block));
+    figure.removeAttribute("data-image-unavailable");
+    if (block.previewUrl) {
+      createImageElement(figure, block.previewUrl, block, "data-image-preview");
+    } else if (block.file || block.replacementExpected) {
+      showImageUnavailable(figure);
+    } else if (block.slot) {
+      var source = Object.prototype.hasOwnProperty.call(sources, block.slot)
+        ? sources[block.slot]
+        : null;
+      if (typeof source === "string" && source) {
+        createImageElement(figure, source, block, "data-image-source");
+      } else {
+        showImageUnavailable(figure);
+      }
+    }
+    return figure;
+  }
+
+  function createImageFigure(block, sources) {
+    var figure = document.createElement("figure");
+    return fillImageFigure(figure, block, sources);
   }
 
   function createPreviewEmpty() {
@@ -124,6 +205,7 @@
 
   function BlockEditor(root) {
     this.root = root;
+    this.imageSources = readImageSources(root);
     this.blist = root.querySelector("[data-blocks]");
     this.payload = root.querySelector("[data-payload]");
     this.hint = root.querySelector("[data-hint]");
@@ -242,15 +324,19 @@
         blocks.push({ id: this.newId(), type: "latex", value: item.value, display: item.display });
       } else if (fields === 3 && item.type === "image" &&
                  isBlockString(item.slot) && isBlockString(item.alt)) {
-        blocks.push({ id: this.newId(), type: "image", slot: item.slot, alt: item.alt });
+        blocks.push({
+          id: this.newId(),
+          type: "image",
+          slot: item.slot,
+          alt: item.alt,
+          file: null,
+          previewUrl: null
+        });
       } else {
         throw new SyntaxError("блок №" + (i + 1) + " повреждён или не поддерживается.");
       }
     }
 
-    if (!blocks.length) {
-      blocks.push({ id: this.newId(), type: "text", value: "" });
-    }
     return blocks;
   };
 
@@ -278,6 +364,7 @@
     var self = this;
     var addText = this.root.querySelector('[data-action="add-text"]');
     var addFormula = this.root.querySelector('[data-action="add-formula"]');
+    var addImage = this.root.querySelector('[data-action="add-image"]');
 
     if (addText) {
       addText.addEventListener("mousedown", function (event) {
@@ -285,6 +372,14 @@
       });
       addText.addEventListener("click", function () {
         self.addText();
+      });
+    }
+    if (addImage) {
+      addImage.addEventListener("mousedown", function (event) {
+        event.preventDefault();
+      });
+      addImage.addEventListener("click", function () {
+        self.addImage();
       });
     }
     if (addFormula) {
@@ -402,7 +497,44 @@
           display: block.display === true
         });
       } else if (block.type === "image") {
-        result.push({ type: "image", slot: block.slot, alt: block.alt });
+        result.push({
+          type: "image",
+          slot: block.slot,
+          alt: block.alt.trim() === "" ? "" : block.alt,
+        });
+      }
+    }
+    return result;
+  };
+
+  BlockEditor.prototype.collectReplacementSlots = function () {
+    var result = [];
+    for (var i = 0; i < this.blocks.length; i += 1) {
+      var block = this.blocks[i];
+      if (block.type === "image" && block.replacementExpected) {
+        result.push(block.slot);
+      }
+    }
+    return result;
+  };
+
+  BlockEditor.prototype.collectFiles = function () {
+    var result = [];
+    var serializedIndex = 0;
+    for (var i = 0; i < this.blocks.length; i += 1) {
+      var block = this.blocks[i];
+      if (block.type === "text") {
+        if (block.value === "") {
+          continue;
+        }
+        serializedIndex += 1;
+      } else if (block.type === "latex") {
+        serializedIndex += 1;
+      } else if (block.type === "image") {
+        if (block.file) {
+          result.push({ index: serializedIndex, file: block.file });
+        }
+        serializedIndex += 1;
       }
     }
     return result;
@@ -525,12 +657,7 @@
     var button = document.createElement("button");
     button.type = "button";
     button.className = "te-run-text";
-    if (block.value === "") {
-      button.classList.add("te-placeholder");
-      button.textContent = "Добавить текст…";
-    } else {
-      button.textContent = block.value;
-    }
+    button.textContent = block.value;
     button.setAttribute("data-edit-text", block.id);
     button.setAttribute("title", "Нажмите, чтобы изменить текст");
     button.addEventListener("click", function () {
@@ -555,21 +682,7 @@
   };
 
   BlockEditor.prototype.createImagePlaceholder = function (block) {
-    var figure = document.createElement("figure");
-    figure.className = "te-image-placeholder";
-    figure.setAttribute("data-image-slot", block.slot);
-    var caption = document.createElement("figcaption");
-    var label = document.createElement("span");
-    label.className = "te-image-label";
-    label.textContent = "Иллюстрация:";
-    caption.appendChild(label);
-    caption.appendChild(document.createTextNode(" "));
-    var alt = document.createElement("span");
-    alt.className = "te-image-alt";
-    setImageAltText(alt, block.alt);
-    caption.appendChild(alt);
-    figure.appendChild(caption);
-    return figure;
+    return createImageFigure(block, this.imageSources);
   };
 
   BlockEditor.prototype.renderCollapsed = function () {
@@ -596,22 +709,13 @@
 
         var run = document.createElement("div");
         run.className = "te-run task-blocks";
-        var added = 0;
-        var emptyText = null;
         for (var g = 0; g < group.length; g += 1) {
           var item = group[g];
           if (item.type === "latex") {
             run.appendChild(this.createRunFormula(item));
-            added += 1;
           } else if (item.value !== "") {
             run.appendChild(this.createRunText(item));
-            added += 1;
-          } else if (emptyText === null) {
-            emptyText = item;
           }
-        }
-        if (added === 0 && emptyText) {
-          run.appendChild(this.createRunText(emptyText));
         }
         if (run.childNodes.length) {
           fragment.appendChild(run);
@@ -731,32 +835,63 @@
       var imageBox = document.createElement("div");
       imageBox.className = "te-image-editor";
 
-      var figure = document.createElement("figure");
-      figure.className = "te-image-placeholder";
-      figure.setAttribute("data-image-slot", block.slot);
-      var caption = document.createElement("figcaption");
-      var label = document.createElement("span");
-      label.className = "te-image-label";
-      label.textContent = "Иллюстрация:";
-      caption.appendChild(label);
-      caption.appendChild(document.createTextNode(" "));
-      var alt = document.createElement("span");
-      alt.className = "te-image-alt";
-      setImageAltText(alt, block.alt);
-      caption.appendChild(alt);
-      figure.appendChild(caption);
+      var figure = createImageFigure(block, this.imageSources);
       imageBox.appendChild(figure);
+
+      var fileLabel = document.createElement("label");
+      fileLabel.className = "te-file-label";
+      fileLabel.appendChild(document.createTextNode("Файл рисунка (PNG или JPEG)"));
+      var fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = "image/png,image/jpeg";
+      fileInput.className = "te-image-input";
+      fileInput.setAttribute("data-image-input", "");
+      fileInput.setAttribute("aria-label", "Файл рисунка, блок " + (index + 1));
+      if (block.file) {
+        try {
+          var transfer = new window.DataTransfer();
+          transfer.items.add(block.file);
+          fileInput.files = transfer.files;
+        } catch (error) {
+          // The selected file is still kept in the block state for submission.
+        }
+      }
+      fileLabel.appendChild(fileInput);
+      imageBox.appendChild(fileLabel);
+
+      fileInput.addEventListener("change", function () {
+        var selected = fileInput.files && fileInput.files[0];
+        if (!selected) {
+          releaseImageFile(block);
+        } else {
+          releasePreviewUrl(block);
+          block.file = selected;
+          block.replacementExpected = Boolean(block.slot);
+          if (window.URL && typeof window.URL.createObjectURL === "function") {
+            try {
+              block.previewUrl = window.URL.createObjectURL(selected);
+            } catch (error) {
+              block.previewUrl = null;
+            }
+          }
+        }
+        fillImageFigure(figure, block, self.imageSources);
+        self.updatePayload();
+      });
 
       var altLabel = document.createElement("label");
       altLabel.className = "te-alt-label";
-      altLabel.appendChild(document.createTextNode("Описание рисунка"));
+      altLabel.appendChild(document.createTextNode("Описание рисунка (необязательно)"));
       var altInput = document.createElement("textarea");
       altInput.rows = 2;
       altInput.className = "te-alt-input";
       altInput.placeholder = "Описание рисунка";
       altInput.setAttribute("aria-label", "Описание рисунка");
       bindTextareaInput(altInput, block, "alt", function () {
-        setImageAltText(alt, block.alt);
+        var previewImage = figure.querySelector("img[data-image-preview], img[data-image-source]");
+        if (previewImage) {
+          previewImage.alt = block.alt;
+        }
         self.updatePayload();
       });
       altLabel.appendChild(altInput);
@@ -838,6 +973,14 @@
       if (block) {
         this.focusBlockMain(block, pending.blockId);
       }
+      return;
+    }
+
+    if (pending.type === "toolbar") {
+      var control = this.root.querySelector('[data-action="' + pending.action + '"]');
+      if (control) {
+        control.focus();
+      }
     }
   };
 
@@ -852,6 +995,11 @@
     var formula = scope.querySelector("[data-edit-formula]");
     if (formula) {
       formula.focus();
+      return;
+    }
+    var fileInput = scope.querySelector("[data-image-input]");
+    if (fileInput) {
+      fileInput.focus();
       return;
     }
     var altInput = scope.querySelector(".te-alt-input");
@@ -886,6 +1034,25 @@
 
   BlockEditor.prototype.addFormula = function (opener) {
     this.openInsertDialog(this.currentTextTarget(opener), opener);
+  };
+
+  BlockEditor.prototype.addImage = function () {
+    var last = this.blocks[this.blocks.length - 1];
+    if (last && last.type === "text" && last.value === "") {
+      this.blocks.pop();
+    }
+    var block = {
+      id: this.newId(),
+      type: "image",
+      slot: "",
+      alt: "",
+      file: null,
+      previewUrl: null
+    };
+    this.blocks.push(block);
+    this.mode = "expanded";
+    this.pendingFocus = { type: "block-main", blockId: block.id };
+    this.render();
   };
 
   BlockEditor.prototype.expandAndFocusText = function (blockId) {
@@ -924,14 +1091,24 @@
     if (index < 0 || index >= this.blocks.length) {
       return;
     }
-    this.blocks.splice(index, 1);
-    if (!this.blocks.length) {
-      this.blocks.push({ id: this.newId(), type: "text", value: "" });
+    var removed = this.blocks[index];
+    if (removed && removed.type === "image") {
+      releaseImageFile(removed);
     }
-    var nextIndex = Math.min(index, this.blocks.length - 1);
-    var next = this.blocks[nextIndex];
-    this.pendingFocus = { type: "block-main", blockId: next.id };
+    this.blocks.splice(index, 1);
+    var next = this.blocks[Math.min(index, this.blocks.length - 1)];
+    this.pendingFocus = next
+      ? { type: "block-main", blockId: next.id }
+      : { type: "toolbar", action: "add-text" };
     this.render();
+  };
+
+  BlockEditor.prototype.dispose = function () {
+    for (var i = 0; i < this.blocks.length; i += 1) {
+      if (this.blocks[i].type === "image") {
+        releaseImageFile(this.blocks[i]);
+      }
+    }
   };
 
   BlockEditor.prototype.showFieldError = function (error) {
@@ -1193,11 +1370,30 @@
     }
   }
 
+  function collectFiles(root) {
+    return root && root.__taskEditor ? root.__taskEditor.collectFiles() : [];
+  }
+
+  function collectReplacementSlots(root) {
+    return root && root.__taskEditor ? root.__taskEditor.collectReplacementSlots() : [];
+  }
+
+  function dispose(root) {
+    if (root && root.__taskEditor && typeof root.__taskEditor.dispose === "function") {
+      root.__taskEditor.dispose();
+    }
+  }
+
   function init() {
     document.querySelectorAll("[data-task-editor]").forEach(mount);
   }
 
-  window.ZadachnikBlockEditor = { mount: mount };
+  window.ZadachnikBlockEditor = {
+    mount: mount,
+    collectFiles: collectFiles,
+    collectReplacementSlots: collectReplacementSlots,
+    dispose: dispose
+  };
 
   window.addEventListener("resize", autoGrowAll);
   if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === "function") {

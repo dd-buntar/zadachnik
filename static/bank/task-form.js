@@ -11,6 +11,8 @@
   function init(root) {
     const find = (selector) => root.querySelector(selector);
     const form = root.closest("form");
+    if (!form) return;
+    form.setAttribute("enctype", "multipart/form-data");
     const type = find('[name="task_type"]');
     const points = find('[name="max_points"]');
     const optionList = find("[data-options]");
@@ -68,6 +70,7 @@
         const rows = draft[group];
         const index = rows.indexOf(row);
         rows.splice(index, 1);
+        window.ZadachnikBlockEditor.dispose(row.editor);
         if (group === "options") {
           if (draft.answer === row.ref) draft.answer = "";
           for (const element of draft.elements) {
@@ -193,6 +196,75 @@
       return { ref: row.ref, blocks: JSON.parse(row.payload.value) };
     }
 
+    function appendUploads(formData, replacements) {
+      function visit(editor, path) {
+        for (const item of window.ZadachnikBlockEditor.collectFiles(editor)) {
+          formData.append(`${path}[${item.index}]`, item.file);
+        }
+        for (const slot of window.ZadachnikBlockEditor.collectReplacementSlots(editor)) {
+          replacements.add(slot);
+        }
+      }
+
+      for (const section of ["statement", "hint", "solution"]) {
+        const editor = root.querySelector(`[data-task-editor][data-field="${section}"]`);
+        if (editor) visit(editor, `content.${section}`);
+      }
+      if (isExtended(scenario)) {
+        const criteria = root.querySelector('[data-task-editor][data-field="criteria"]');
+        if (criteria) visit(criteria, "content.criteria");
+      }
+      if (["choice", "matching", "extended"].includes(scenario)) {
+        draft.options.forEach((row, index) => {
+          visit(row.editor, `content.options[${index}].blocks`);
+        });
+      }
+      if (scenario === "matching") {
+        draft.elements.forEach((row, index) => {
+          visit(row.editor, `content.elements[${index}].blocks`);
+        });
+      }
+    }
+
+    function showErrors(status, htmlText) {
+      let heading = "Исправьте ошибки в задании";
+      let messages = [];
+      if (htmlText) {
+        const doc = new DOMParser().parseFromString(htmlText, "text/html");
+        const serverBlock = doc.querySelector("[data-task-errors]");
+        if (serverBlock) {
+          heading = serverBlock.querySelector("strong")?.textContent || heading;
+          messages = [...serverBlock.querySelectorAll("li")].map((item) => item.textContent);
+        }
+      }
+      if (!messages.length) {
+        messages = status === 0
+          ? ["Не удалось отправить форму. Проверьте соединение и повторите попытку."]
+          : ["Сервер не принял задание. Исправьте ошибки и повторите отправку."];
+      }
+      let block = root.querySelector(".ta-errors");
+      if (!block) {
+        block = document.createElement("div");
+        block.className = "ta-errors";
+        block.setAttribute("role", "alert");
+        root.prepend(block);
+      }
+      const title = document.createElement("strong");
+      title.textContent = heading;
+      const list = document.createElement("ul");
+      messages.forEach((message) => {
+        const item = document.createElement("li");
+        item.textContent = message;
+        list.appendChild(item);
+      });
+      block.replaceChildren(title, list);
+    }
+
+    function clearErrors() {
+      const block = root.querySelector(".ta-errors");
+      if (block) block.remove();
+    }
+
     type.addEventListener("change", () => {
       if (isExtended(scenario)) extendedPoints = points.value;
       openScenario(type.value);
@@ -200,6 +272,9 @@
     addOption.addEventListener("click", () => addRow("options"));
     addElement.addEventListener("click", () => addRow("elements"));
     form.addEventListener("formdata", ({ formData }) => {
+      const replacements = new Set();
+      appendUploads(formData, replacements);
+      formData.set("replacement_slots", JSON.stringify([...replacements]));
       if (scenario === "matching") {
         formData.set("answer_rows", JSON.stringify({
           options: draft.options.map(serializeRow),
@@ -211,6 +286,45 @@
         formData.set("answer_rows", JSON.stringify({
           options: draft.options.map(serializeRow), answer: draft.answer
         }));
+      }
+    });
+
+    let submitting = false;
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submitting) return;
+      submitting = true;
+      const submitter = event.submitter;
+      let status = 0;
+      let navigating = false;
+      try {
+        const body = new FormData(form, submitter);
+        if (submitter) submitter.disabled = true;
+        const action = submitter?.hasAttribute("formaction") ? submitter.formAction : form.action;
+        const response = await fetch(action, {
+          method: "POST",
+          body,
+          credentials: "same-origin",
+        });
+        status = response.status;
+        if (response.redirected) {
+          window.location.assign(response.url);
+          navigating = true;
+          return;
+        }
+        if (response.ok) {
+          clearErrors();
+          return;
+        }
+        showErrors(response.status, await response.text());
+      } catch (error) {
+        showErrors(0, "");
+      } finally {
+        if (!navigating) {
+          submitting = false;
+          if (submitter) submitter.disabled = false;
+          root.dispatchEvent(new CustomEvent("task-form:submitted", { detail: { status } }));
+        }
       }
     });
 

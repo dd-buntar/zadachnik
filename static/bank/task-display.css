@@ -70,20 +70,16 @@
   overflow-wrap: anywhere;
 }
 
-.task-blocks .task-image-placeholder {
-  display: block;
+.task-blocks .task-image {
   margin: 0.75rem 0;
-  padding: 0.75rem;
-  border: 1px dashed var(--border, #d5dce5);
-  border-radius: 6px;
-  background: #f8fafc;
+}
+
+.task-blocks .task-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.task-blocks .task-image span {
   color: var(--muted, #5f6b7a);
-}
-
-.task-blocks .task-image-alt {
-  margin: 0;
-}
-
-.task-blocks .task-image-label {
-  font-weight: 600;
 }

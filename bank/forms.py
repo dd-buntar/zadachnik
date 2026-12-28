@@ -63,6 +63,10 @@ class ContentBlockForm(forms.Form):
     slot = forms.CharField(required=False, widget=forms.HiddenInput, strip=False)
     upload = forms.FileField(label="Рисунок", required=False, widget=forms.FileInput)
 
+    def clean_alt(self):
+        alt = self.cleaned_data["alt"]
+        return alt if alt.strip() else ""
+
     def clean_upload(self):
         upload = self.cleaned_data["upload"]
         if upload is not None:

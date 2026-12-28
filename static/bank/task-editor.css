@@ -176,11 +176,6 @@
   background: #eef4fb;
 }
 
-.te-run-text.te-placeholder {
-  color: var(--muted, #5f6b7a);
-  font-style: italic;
-}
-
 .te-run-formula {
   max-width: 100%;
   white-space: normal;
@@ -232,25 +227,24 @@
   display: block;
   max-width: 100%;
   margin: 0.25rem 0;
-  padding: 0.625rem;
-  border: 1px dashed var(--border, #d5dce5);
-  border-radius: 8px;
-  background: #f8fafc;
-  color: var(--muted, #5f6b7a);
 }
 
-.te-image-placeholder figcaption {
+.te-image-placeholder:empty {
+  display: none;
+}
+
+.te-image-preview {
+  display: block;
+  max-width: 100%;
+  height: auto;
   margin: 0;
-  overflow-wrap: anywhere;
+  border-radius: 6px;
 }
 
-.te-image-alt {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.te-image-label {
-  font-weight: 600;
+.te-image-placeholder[data-image-unavailable] {
+  color: var(--muted, #5f6b7a);
+  font-size: 0.85rem;
+  line-height: 1.4;
 }
 
 /* Развёрнутый вид: блоки, поля и кнопки действий. */
@@ -352,6 +346,19 @@
   flex-direction: column;
   gap: 0.375rem;
   min-width: 0;
+}
+
+.te-file-label {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted, #5f6b7a);
+}
+
+.te-image-input {
+  display: block;
+  max-width: 100%;
+  margin-top: 0.25rem;
+  font: inherit;
 }
 
 .te-alt-label {

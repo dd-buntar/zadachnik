@@ -32,7 +32,17 @@ function open(scenario = "new") {
 }
 
 function submit() {
-  return navigate(() => query('button[type="submit"]').click());
+  return new Promise((resolve) => {
+    const root = query("[data-task-form]");
+    const finish = (event) => {
+      frame.removeEventListener("load", finish);
+      root.removeEventListener("task-form:submitted", finish);
+      resolve(event.detail?.status);
+    };
+    frame.addEventListener("load", finish, { once: true });
+    root.addEventListener("task-form:submitted", finish, { once: true });
+    query('button[type="submit"]').click();
+  });
 }
 
 function set(element, value, event = "change") {
@@ -41,8 +51,85 @@ function set(element, value, event = "change") {
 }
 
 function editText(node, value) {
-  query("[data-edit-text]", node).click();
+  if (query("[data-edit-text]", node)) {
+    query("[data-edit-text]", node).click();
+  } else {
+    query('[data-action="add-text"]', node).click();
+  }
   set(query(".te-textarea", node), value, "input");
+}
+
+const PNG = {
+  red: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  blue: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNkYPjPwMAAAAQKAQHOAd3hAAAAAElFTkSuQmCC",
+  green: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAIAAAAW4yFwAAAAEElEQVR4nGNgaGBgYmBgAAADEACD65yjTgAAAABJRU5ErkJggg=="
+};
+
+function imageFile(name, color) {
+  const binary = atob(PNG[color]);
+  const bytes = new frame.contentWindow.Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new frame.contentWindow.File([bytes], name, { type: "image/png" });
+}
+
+async function readBytes(file) {
+  assert(file, "Файл не передан в FormData");
+  return new Promise((resolve, reject) => {
+    const reader = new frame.contentWindow.FileReader();
+    reader.onload = () => resolve(Array.from(new Uint8Array(reader.result)));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function decodedBytes(color) {
+  const binary = atob(PNG[color]);
+  return Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function readAssetBytes(scope) {
+  const src = query("img[data-image-source]", scope)?.getAttribute("src");
+  assert(src, "Сохранённый рисунок не показан из источника карточки");
+  const response = await fetch(new URL(src, frame.contentWindow.location.href));
+  assert(response.ok, `Источник сохранённого рисунка недоступен: ${src}`);
+  return Array.from(new Uint8Array(await response.arrayBuffer()));
+}
+
+function statementImages() {
+  return all(".te-image-placeholder", editorRoot("statement"));
+}
+
+async function waitForImage(img) {
+  if (img.complete) return;
+  await new Promise((resolve) => {
+    img.addEventListener("load", resolve, { once: true });
+    img.addEventListener("error", resolve, { once: true });
+  });
+}
+
+function editorRoot(name) {
+  return query(`[data-task-editor][data-field="${name}"]`);
+}
+
+function imageBlocks(scope) {
+  return all(".te-block--image", scope);
+}
+
+function selectImage(block, file) {
+  const input = query("[data-image-input]", block);
+  const transfer = new frame.contentWindow.DataTransfer();
+  transfer.items.add(file);
+  input.files = transfer.files;
+  input.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }));
+}
+
+function setImageAlt(block, value) {
+  set(query(".te-alt-input", block), value, "input");
+}
+
+function uploadedFiles(formData = post()) {
+  return [...formData.entries()].filter(([, value]) =>
+    value instanceof frame.contentWindow.File);
 }
 
 const cases = {
@@ -201,6 +288,611 @@ const cases = {
     equal(field("task_type").value, "proof");
     equal(["statement", "hint", "solution"].map(blocks), shared);
     equal(blocks("criteria"), criteria);
+  },
+
+  "P3-03: неактивные сценарии не отправляют файлы, а черновик сохраняет выбор": async () => {
+    await open("extended");
+    query('[data-action="add-image"]', editorRoot("criteria")).click();
+    let criteriaImage = query(".te-block--image", editorRoot("criteria"));
+    setImageAlt(criteriaImage, "Критерий с рисунком");
+    selectImage(criteriaImage, imageFile("criterion.png", "red"));
+    const criteriaIndex = blocks("criteria").findIndex((block) => block.type === "image");
+    let formData = post();
+    equal(await readBytes(formData.get(`content.criteria[${criteriaIndex}]`)), decodedBytes("red"));
+    equal(uploadedFiles(formData).map(([, file]) => file.name), ["criterion.png"]);
+
+    set(field("task_type"), "choice");
+    equal(uploadedFiles(post()).length, 0, "Файл критериев отправлен в выбор");
+    query("[data-add-option]").click();
+    const option = rows("options")[0];
+    query('[data-action="add-text"]', option).click();
+    set(query(".te-textarea", option), "Вариант с рисунком", "input");
+    query('[data-action="add-image"]', option).click();
+    const optionImage = query(".te-block--image", option);
+    setImageAlt(optionImage, "Рисунок варианта");
+    selectImage(optionImage, imageFile("option.png", "blue"));
+    formData = post();
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("blue"));
+    equal(uploadedFiles(formData).map(([, file]) => file.name), ["option.png"]);
+
+    set(field("task_type"), "matching");
+    equal(uploadedFiles(post()).length, 0, "Файл выбора отправлен в соответствие");
+    set(field("task_type"), "choice");
+    equal(rows("options").length, 1);
+    const restoredOption = query(".te-block--image", rows("options")[0]);
+    equal(query(".te-alt-input", restoredOption).value, "Рисунок варианта");
+    assert(query("img[data-image-preview]", restoredOption),
+      "Черновик варианта потерял предпросмотр рисунка");
+    formData = post();
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("blue"));
+
+    set(field("task_type"), "extended");
+    criteriaImage = query(".te-block--image", editorRoot("criteria"));
+    equal(query(".te-alt-input", criteriaImage).value, "Критерий с рисунком");
+    assert(query("img[data-image-preview]", criteriaImage),
+      "Черновик критериев потерял предпросмотр рисунка");
+    formData = post();
+    equal(uploadedFiles(formData).map(([, file]) => file.name), ["criterion.png"]);
+    equal(await readBytes(formData.get(`content.criteria[${criteriaIndex}]`)), decodedBytes("red"));
+  },
+
+  "P3-03: одинаковые имена файлов, привязка к блоку, перестановка, удаление и новая карточка": async () => {
+    await open();
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    query('[data-action="add-image"]', statement).click();
+    query('[data-action="add-image"]', statement).click();
+    let images = imageBlocks(statement);
+    equal(images.length, 3);
+    ["Первый", "Второй", "Третий"].forEach((alt, index) => setImageAlt(images[index], alt));
+    selectImage(images[0], imageFile("figure.png", "red"));
+    selectImage(images[1], imageFile("figure.png", "blue"));
+    selectImage(images[2], imageFile("figure.png", "green"));
+
+    images = imageBlocks(statement);
+    assert(images.every((block) => query("img[data-image-preview]", block)),
+      "Нет локального предпросмотра выбранного файла");
+    assert(images.every((block) =>
+      query(".te-image-placeholder", block).dataset.imageState === "selected"),
+      "Выбранный файл не отражён как выбранный");
+    let formData = post();
+    equal(blocks("statement").map((block) => block.alt), ["Первый", "Второй", "Третий"]);
+    equal(await readBytes(formData.get("content.statement[0]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("blue"));
+    equal(await readBytes(formData.get("content.statement[2]")), decodedBytes("green"));
+    equal(formData.getAll("content.statement[0]").length, 1);
+
+    query('[data-op="up"]', imageBlocks(statement)[2]).click();
+    equal(blocks("statement").map((block) => block.alt), ["Первый", "Третий", "Второй"]);
+    formData = post();
+    equal(await readBytes(formData.get("content.statement[0]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("green"));
+    equal(await readBytes(formData.get("content.statement[2]")), decodedBytes("blue"));
+    assert(imageBlocks(statement).every((block) => query("img[data-image-preview]", block)),
+      "Предпросмотр потерян после перестановки блоков");
+
+    query('[data-op="del"]', imageBlocks(statement)[1]).click();
+    equal(blocks("statement").map((block) => block.alt), ["Первый", "Второй"]);
+    formData = post();
+    equal(await readBytes(formData.get("content.statement[0]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("blue"));
+    assert(formData.get("content.statement[2]") === null, "Удалённый файл остался в отправке");
+    equal(uploadedFiles(formData).length, 2);
+
+    query('[data-action="add-text"]', statement).click();
+    set(query(".te-textarea", statement), "Условие", "input");
+    set(field("numeric_answer"), "0,5");
+    equal(blocks("statement").map((block) => block.type), ["image", "image", "text"]);
+    formData = post();
+    equal(await readBytes(formData.get("content.statement[0]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("blue"));
+    assert(formData.get("content.statement[2]") === null,
+      "Файл отправлен на место текстового блока");
+    equal(uploadedFiles(formData).length, 2);
+
+    await submit();
+    assert(query("[data-reopened]"), "Карточка с новыми рисунками не открылась");
+    const saved = blocks("statement");
+    equal(saved.map((block) => block.type), ["image", "image", "text"]);
+    equal(saved.slice(0, 2).map((block) => block.alt), ["Первый", "Второй"]);
+    assert(saved[0].slot && saved[1].slot && saved[0].slot !== saved[1].slot,
+      "Сервер не назначил разные метки рисункам");
+    assert(query('[data-field="statement"] .te-image-placeholder[data-image-state="saved"]'),
+      "Сохранённые рисунки не восстановлены");
+    await submit();
+    assert(query("[data-reopened]"), "Сохранённые рисунки не прошли повторную проверку");
+  },
+
+  "P3-03: рисунки в вариантах ответа следуют за строкой при перестановке и удалении": async () => {
+    await open();
+    editText(editorRoot("statement"), "Выберите рисунок.");
+    set(field("task_type"), "choice");
+    query("[data-add-option]").click();
+    query("[data-add-option]").click();
+    let options = rows("options");
+    set(query(".te-textarea", options[0]), "Первый вариант", "input");
+    set(query(".te-textarea", options[1]), "Второй вариант", "input");
+    query('[data-action="add-image"]', options[0]).click();
+    query('[data-action="add-image"]', options[1]).click();
+    options = rows("options");
+    const firstImage = query(".te-block--image", options[0]);
+    const secondImage = query(".te-block--image", options[1]);
+    setImageAlt(firstImage, "Рисунок 1");
+    setImageAlt(secondImage, "Рисунок 2");
+    selectImage(firstImage, imageFile("figure.png", "red"));
+    selectImage(secondImage, imageFile("figure.png", "blue"));
+    query("[data-correct-choice] input", options[0]).click();
+    const selected = answers().options[0];
+
+    let formData = post();
+    equal(answers().options[0].blocks.map((block) => block.type), ["text", "image"]);
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.options[1].blocks[1]")), decodedBytes("blue"));
+
+    query("[data-down]", rows("options")[0]).click();
+    equal(answers().options.map((row) => row.blocks[0].value), ["Второй вариант", "Первый вариант"]);
+    equal(answers().answer, selected.ref);
+    formData = post();
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("blue"));
+    equal(await readBytes(formData.get("content.options[1].blocks[1]")), decodedBytes("red"));
+
+    query("[data-add-option]").click();
+    options = rows("options");
+    const third = options.at(-1);
+    query('[data-action="add-image"]', third).click();
+    const thirdImage = query(".te-block--image", third);
+    setImageAlt(thirdImage, "Третий");
+    selectImage(thirdImage, imageFile("figure.png", "green"));
+    formData = post();
+    equal(await readBytes(formData.get("content.options[2].blocks[0]")), decodedBytes("green"));
+    query("[data-remove]", rows("options").at(-1)).click();
+    equal(rows("options").length, 2);
+    formData = post();
+    assert(formData.get("content.options[2].blocks[0]") === null,
+      "Файл удалённого варианта остался в отправке");
+    equal(uploadedFiles(formData).length, 2);
+
+    query("[data-remove]", rows("options")[0]).click();
+    formData = post();
+    assert(formData.get("content.options[1].blocks[1]") === null,
+      "Файл удалённого варианта остался в отправке");
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("red"));
+    equal(uploadedFiles(formData).length, 1);
+    equal(answers().answer, selected.ref);
+
+    query("[data-add-option]").click();
+    set(query(".te-textarea", rows("options")[1]), "Второй вариант", "input");
+    await submit();
+    assert(query("[data-reopened]"), "Карточка с рисунком в варианте ответа не открылась");
+    const reopened = answers().options[0];
+    equal(reopened.blocks[0].value, "Первый вариант");
+    equal(reopened.blocks[1].alt, "Рисунок 1");
+    assert(reopened.blocks[1].slot, "Сервер не сохранил метку рисунка варианта");
+  },
+
+  "P3-03: рисунки в элементах и вариантах соответствия следуют за строками": async () => {
+    await open("matching");
+    let elementRows = rows("elements");
+    let optionRows = rows("options");
+    query('[data-action="add-image"]', elementRows[0]).click();
+    query('[data-action="add-image"]', elementRows[1]).click();
+    query('[data-action="add-image"]', optionRows[0]).click();
+    elementRows = rows("elements");
+    optionRows = rows("options");
+    const firstElement = query(".te-block--image", elementRows[0]);
+    const secondElement = query(".te-block--image", elementRows[1]);
+    const firstOption = query(".te-block--image", optionRows[0]);
+    setImageAlt(firstElement, "Элемент A");
+    setImageAlt(secondElement, "Элемент B");
+    setImageAlt(firstOption, "Вариант 1");
+    selectImage(firstElement, imageFile("same.png", "red"));
+    selectImage(secondElement, imageFile("same.png", "blue"));
+    selectImage(firstOption, imageFile("same.png", "green"));
+
+    let formData = post();
+    equal(await readBytes(formData.get("content.elements[0].blocks[1]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.elements[1].blocks[1]")), decodedBytes("blue"));
+    equal(await readBytes(formData.get("content.options[0].blocks[1]")), decodedBytes("green"));
+
+    query('[data-up]', rows("elements")[1]).click();
+    query('[data-down]', rows("options")[0]).click();
+    formData = post();
+    equal(await readBytes(formData.get("content.elements[0].blocks[1]")), decodedBytes("blue"));
+    equal(await readBytes(formData.get("content.elements[1].blocks[1]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.options[1].blocks[1]")), decodedBytes("green"));
+
+    set(field("grade"), "10");
+    equal(await submit(), 422);
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Соответствие с рисунками не открылось");
+    equal(await readAssetBytes(rows("elements")[0]), decodedBytes("blue"));
+    equal(await readAssetBytes(rows("elements")[1]), decodedBytes("red"));
+    equal(await readAssetBytes(rows("options")[1]), decodedBytes("green"));
+  },
+
+  "P3-03: замена и удаление локальных рисунков после HTTP 422": async () => {
+    await open();
+    editText(editorRoot("statement"), "Исходный текст.");
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    query('[data-action="add-image"]', statement).click();
+    let images = imageBlocks(statement);
+    setImageAlt(images[0], "Заменить");
+    setImageAlt(images[1], "Удалить");
+    selectImage(images[0], imageFile("old.png", "red"));
+    selectImage(images[1], imageFile("delete.png", "blue"));
+    let formData = post();
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("red"));
+    equal(await readBytes(formData.get("content.statement[2]")), decodedBytes("blue"));
+
+    set(field("numeric_answer"), "0,5");
+    set(field("grade"), "10");
+    equal(await submit(), 422);
+    const firstPreview = query("img[data-image-preview]", images[0]).src;
+    selectImage(images[0], imageFile("new.png", "green"));
+    images = imageBlocks(statement);
+    setImageAlt(images[0], "Заменённое описание");
+    const replacedPreview = query("img[data-image-preview]", images[0]).src;
+    assert(replacedPreview && replacedPreview !== firstPreview,
+      "Предпросмотр замены не обновился");
+    formData = post();
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("green"));
+    equal(formData.get("content.statement[1]").name, "new.png");
+    equal(uploadedFiles(formData).map(([, file]) => file.name), ["new.png", "delete.png"]);
+
+    query('[data-op="del"]', imageBlocks(statement)[1]).click();
+    formData = post();
+    equal(uploadedFiles(formData).length, 1);
+    assert(formData.get("content.statement[2]") === null, "Удалённый файл остался в отправке");
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("green"));
+    equal(formData.get("content.statement[1]").name, "new.png");
+    equal(uploadedFiles(formData).map(([, file]) => file.name), ["new.png"]);
+
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Замена рисунка не прошла проверку");
+    const saved = blocks("statement");
+    equal(saved.map((block) => block.type), ["text", "image"]);
+    equal(saved[1].alt, "Заменённое описание");
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("green"));
+  },
+
+  "Сохранённые рисунки: ошибка в другом поле, исправление и повторная отправка": async () => {
+    await open("proof");
+    assert(query('[data-field="statement"] .te-image-placeholder[data-image-slot="triangle_abc"]'),
+      "Сохранённый рисунок условия не восстановлен");
+    assert(query('[data-field="hint"] .te-image-placeholder[data-image-slot="hint_triangles"]'),
+      "Сохранённый рисунок подсказки не восстановлен");
+    assert(!query('[data-field="statement"] img[data-image-preview]'),
+      "Сохранённый рисунок показан как локальный файл");
+    const savedPreview = query('[data-field="statement"] img[data-image-source]');
+    assert(savedPreview, "Сохранённый рисунок не показан из разрешённого источника");
+    await waitForImage(savedPreview);
+    equal(savedPreview.naturalWidth, 96);
+
+    query('[data-field="statement"] [data-action="toggle-blocks"]').click();
+    let statementImage = query(".te-block--image", editorRoot("statement"));
+    equal(query("[data-image-input]", statementImage).files.length, 0);
+    assert(query('.te-image-placeholder[data-image-state="saved"]', statementImage),
+      "Нет состояния сохранённого рисунка");
+    setImageAlt(statementImage, "Обновлённое описание треугольника");
+
+    query('[data-field="hint"] [data-action="toggle-blocks"]').click();
+    const hintImages = imageBlocks(editorRoot("hint"));
+    equal(hintImages.length, 1);
+    query('[data-op="del"]', hintImages[0]).click();
+    equal(imageBlocks(editorRoot("hint")).length, 0);
+
+    set(field("grade"), "10");
+    await submit();
+    assert(query(".ta-errors"), "Ошибка другого поля не показана");
+    equal(field("grade").value, "10");
+    let afterError = blocks("statement").find((block) => block.type === "image");
+    equal(afterError.slot, "triangle_abc");
+    equal(afterError.alt, "Обновлённое описание треугольника");
+    assert(!blocks("hint").some((block) => block.type === "image"),
+      "Удалённый рисунок вернулся после ошибки");
+    equal(uploadedFiles(post()).length, 0,
+      "Сохранённые рисунки переданы как новые файлы");
+
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Сохранённая карточка с рисунком не открылась после исправления");
+    const reopenedImage = blocks("statement").find((block) => block.type === "image");
+    equal(reopenedImage.slot, "triangle_abc");
+    equal(reopenedImage.alt, "Обновлённое описание треугольника");
+    assert(!blocks("hint").some((block) => block.type === "image"),
+      "Удалённый рисунок сохранился");
+
+    query('[data-field="statement"] [data-action="toggle-blocks"]').click();
+    statementImage = query(".te-block--image", editorRoot("statement"));
+    setImageAlt(statementImage, "Заменённый треугольник");
+    selectImage(statementImage, imageFile("replacement.png", "green"));
+    const formData = post();
+    const statementBlocks = blocks("statement");
+    const imageIndex = statementBlocks.findIndex((block) => block.type === "image");
+    equal(await readBytes(formData.get(`content.statement[${imageIndex}]`)), decodedBytes("green"));
+    equal(formData.get(`content.statement[${imageIndex}]`).name, "replacement.png");
+    equal(uploadedFiles(formData).length, 1);
+    await submit();
+    assert(query("[data-reopened]"), "Замена сохранённого рисунка не прошла проверку");
+    const finalImage = blocks("statement").find((block) => block.type === "image");
+    equal(finalImage.slot, "triangle_abc");
+    equal(finalImage.alt, "Заменённый треугольник");
+    await submit();
+    assert(query("[data-reopened]"), "Новая привязка сохранённого рисунка потерялась");
+  },
+
+  "Сервер стенда отклоняет чужую метку сохранённого рисунка": async () => {
+    await open("proof");
+    const payload = query('[data-field="statement"] [data-payload]');
+    const data = JSON.parse(payload.value);
+    data.find((block) => block.type === "image").slot = "graph_a";
+    payload.value = JSON.stringify(data);
+    await submit();
+    assert(query(".ta-errors")?.textContent.includes("не относится к редактируемой карточке"),
+      "Чужая метка рисунка не отклонена");
+    const source = await fetch("/task-editor/asset/number/triangle_abc");
+    equal(source.status, 404);
+    equal(blocks("statement").find((block) => block.type === "image").slot, "graph_a");
+    await open("proof");
+    equal(blocks("statement").find((block) => block.type === "image").slot, "triangle_abc");
+  },
+
+  "Недоступный источник показывает ошибку, сохраняя метку рисунка": async () => {
+    await open("proof");
+    const figure = statementImages()[0];
+    const image = query("img[data-image-source]", figure);
+    await waitForImage(image);
+    image.src = "/task-editor/asset/number/triangle_abc";
+    await waitForImage(image);
+    equal(figure.textContent, "Рисунок недоступен.");
+    equal(blocks("statement").find((block) => block.type === "image").slot, "triangle_abc");
+  },
+
+  "F-01: одинаковые имена разных PNG, перестановка и 10 → HTTP 422 → 9 без повторного выбора": async () => {
+    await open();
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    query('[data-action="add-image"]', statement).click();
+    let images = imageBlocks(statement);
+    equal(images.length, 2);
+    setImageAlt(images[0], "Красный");
+    setImageAlt(images[1], "Синий");
+    selectImage(images[0], imageFile("same.png", "red"));
+    selectImage(images[1], imageFile("same.png", "blue"));
+    query('[data-op="up"]', imageBlocks(statement)[1]).click();
+    images = imageBlocks(statement);
+    equal(images.map((block) => query(".te-alt-input", block).value), ["Синий", "Красный"]);
+    assert(images.every((block) => query("img[data-image-preview]", block)),
+      "Предпросмотр потерян после перестановки");
+    set(field("numeric_answer"), "0,5");
+    set(field("grade"), "10");
+    const documentBeforeError = frame.contentDocument;
+    const tokenBeforeError = query('[name="csrfmiddlewaretoken"]').value;
+    equal(await submit(), 422);
+    assert(frame.contentDocument === documentBeforeError, "Страница перезагрузилась при HTTP 422");
+    assert(query(".ta-errors"), "Ошибка формы не показана");
+    equal(field("grade").value, "10");
+    equal(query('[name="csrfmiddlewaretoken"]').value, tokenBeforeError, "CSRF-токен потерян");
+    equal(blocks("statement"), [
+      { type: "image", slot: "", alt: "Синий" },
+      { type: "image", slot: "", alt: "Красный" },
+    ]);
+    images = imageBlocks(statement);
+    equal(images.map((block) => query("[data-image-input]", block).files[0].name),
+      ["same.png", "same.png"]);
+    assert(images.every((block) => query("img[data-image-preview]", block)),
+      "Выбранные файлы потеряны после HTTP 422");
+    assert(!query(".te-image-placeholder figcaption"), "Появилась подпись под рисунком");
+    assert(!statement.textContent.includes("Добавить текст…"), "Показан пустой заполнитель текста");
+    const formData = post();
+    equal(await readBytes(formData.get("content.statement[0]")), decodedBytes("blue"));
+    equal(await readBytes(formData.get("content.statement[1]")), decodedBytes("red"));
+    equal(formData.get("replacement_slots"), "[]");
+
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Повторная отправка без выбора файла не прошла");
+    const saved = blocks("statement");
+    equal(saved.map((block) => block.alt), ["Синий", "Красный"]);
+    assert(saved[0].slot && saved[1].slot && saved[0].slot !== saved[1].slot,
+      "Сервер не назначил разные метки");
+    const figures = statementImages();
+    equal(figures.length, 2);
+    equal(await readAssetBytes(figures[0]), decodedBytes("blue"));
+    equal(await readAssetBytes(figures[1]), decodedBytes("red"));
+    equal(all("img[data-image-source]", editorRoot("statement")).map((img) => img.alt),
+      ["Синий", "Красный"]);
+    assert(!query("figcaption, .te-image-alt, .te-image-label"), "Видны подписи под рисунком");
+  },
+
+  "F-01: замена сохранённого triangle_abc при 10 → HTTP 422 → 9 сохраняет новые байты": async () => {
+    await open("proof");
+    const statement = editorRoot("statement");
+    const formerAlt = blocks("statement").find((block) => block.type === "image").alt;
+    const formerBytes = await readAssetBytes(statementImages()[0]);
+    assert(formerAlt !== "", "В образце нет прежнего описания");
+    query('[data-field="statement"] [data-action="toggle-blocks"]').click();
+    let image = query(".te-block--image", statement);
+    const savedImage = query("img[data-image-source]", image);
+    await waitForImage(savedImage);
+    equal(savedImage.alt, formerAlt, "Прежнее описание не использовано как HTML alt");
+    setImageAlt(image, "Новая замена");
+    selectImage(image, imageFile("new_triangle.png", "green"));
+    set(field("grade"), "10");
+    const documentBeforeError = frame.contentDocument;
+    equal(await submit(), 422);
+    assert(frame.contentDocument === documentBeforeError, "Страница перезагрузилась при HTTP 422");
+    assert(query(".ta-errors"), "Ошибка формы не показана");
+    image = query(".te-block--image", statement);
+    assert(query("img[data-image-preview]", image), "Выбранная замена потеряна после HTTP 422");
+    equal(query("[data-image-input]", image).files[0].name, "new_triangle.png");
+    equal(query(".te-alt-input", image).value, "Новая замена");
+    const formData = post();
+    equal(JSON.parse(formData.get("replacement_slots")), ["triangle_abc"]);
+    const index = blocks("statement").findIndex((block) => block.type === "image");
+    equal(await readBytes(formData.get(`content.statement[${index}]`)), decodedBytes("green"));
+
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Замена сохранённого рисунка не прошла проверку");
+    await navigate(() => frame.contentWindow.location.reload());
+    const reopened = blocks("statement").find((block) => block.type === "image");
+    equal(reopened.slot, "triangle_abc");
+    equal(reopened.alt, "Новая замена");
+    const figure = statementImages()[0];
+    equal(await readAssetBytes(figure), decodedBytes("green"), "Сохранился старый рисунок");
+    assert(JSON.stringify(formerBytes) !== JSON.stringify(decodedBytes("green")),
+      "Тестовый файл замены совпадает с исходным");
+    equal(query("img[data-image-source]", figure).alt, "Новая замена");
+  },
+
+  "Условие только из рисунков: один, два, пустое описание и прежний alt": async () => {
+    await open();
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    assert(!statement.textContent.includes("Добавить текст…"), "Показан пустой заполнитель");
+    equal(blocks("statement"), [{ type: "image", slot: "", alt: "" }]);
+    selectImage(query(".te-block--image", statement), imageFile("only.png", "red"));
+    set(field("numeric_answer"), "0,5");
+    await submit();
+    assert(query("[data-reopened]"), "Условие из одного рисунка без описания не принято");
+    equal(blocks("statement").map((block) => block.type), ["image"]);
+    equal(blocks("statement")[0].alt, "");
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("red"));
+    equal(query("img[data-image-source]", statementImages()[0]).alt, "");
+
+    await open();
+    query('[data-action="add-image"]', editorRoot("statement")).click();
+    query('[data-action="add-image"]', editorRoot("statement")).click();
+    let images = imageBlocks(editorRoot("statement"));
+    setImageAlt(images[0], "   ");
+    selectImage(images[0], imageFile("a.png", "blue"));
+    selectImage(images[1], imageFile("b.png", "green"));
+    set(field("numeric_answer"), "0,5");
+    await submit();
+    assert(query("[data-reopened]"), "Условие из двух рисунков не принято");
+    equal(blocks("statement").map((block) => block.alt), ["", ""]);
+    const savedImages = all("img[data-image-source]", editorRoot("statement"));
+    equal(savedImages.length, 2);
+    for (const image of savedImages) {
+      await waitForImage(image);
+      assert(image.naturalWidth > 0, "Рисунок не отобразился");
+      equal(image.alt, "");
+    }
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("blue"));
+    equal(await readAssetBytes(statementImages()[1]), decodedBytes("green"));
+
+    await open("proof");
+    const former = blocks("statement").find((block) => block.type === "image");
+    equal(former.alt, "Равнобедренный треугольник ABC с медианой AM");
+    const saved = query("img[data-image-source]", statementImages()[0]);
+    await waitForImage(saved);
+    equal(saved.alt, former.alt);
+    assert(!query("figcaption, .te-image-alt, .te-image-label"), "Видны подписи под рисунком");
+  },
+
+  "Замена одного и удаление другого сохранённого рисунка после ошибки": async () => {
+    await open("proof");
+    query('[data-field="statement"] [data-action="toggle-blocks"]').click();
+    query('[data-field="hint"] [data-action="toggle-blocks"]').click();
+    const statementImage = query(".te-block--image", editorRoot("statement"));
+    setImageAlt(statementImage, "Заменённый треугольник");
+    selectImage(statementImage, imageFile("replace.png", "green"));
+    query('[data-op="del"]', query(".te-block--image", editorRoot("hint"))).click();
+    set(field("grade"), "10");
+    const documentBeforeError = frame.contentDocument;
+    await submit();
+    assert(frame.contentDocument === documentBeforeError, "Страница перезагрузилась при HTTP 422");
+    assert(query(".ta-errors"), "Ошибка формы не показана");
+    assert(query("img[data-image-preview]", query(".te-block--image", editorRoot("statement"))),
+      "Замена потеряна после HTTP 422");
+    equal(imageBlocks(editorRoot("hint")).length, 0, "Удалённый рисунок вернулся");
+    const formData = post();
+    equal(JSON.parse(formData.get("replacement_slots")), ["triangle_abc"]);
+    equal(uploadedFiles(formData).length, 1);
+    const index = blocks("statement").findIndex((block) => block.type === "image");
+    equal(await readBytes(formData.get(`content.statement[${index}]`)), decodedBytes("green"));
+
+    set(field("grade"), "9");
+    await submit();
+    assert(query("[data-reopened]"), "Исправленная карточка не открылась");
+    equal(blocks("statement").find((block) => block.type === "image").alt,
+      "Заменённый треугольник");
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("green"));
+    assert(!blocks("hint").some((block) => block.type === "image"), "Удалённый рисунок сохранился");
+  },
+
+  "Невалидный файл отклоняется сервером, выбор сохраняется до исправления": async () => {
+    await open();
+    editText(editorRoot("statement"), "Условие с рисунком.");
+    query('[data-action="add-image"]', editorRoot("statement")).click();
+    const block = query(".te-block--image", editorRoot("statement"));
+    setImageAlt(block, "Проверка формата");
+    selectImage(block, new frame.contentWindow.File(["not a png"], "bad.png", { type: "image/png" }));
+    set(field("numeric_answer"), "0,5");
+    await submit();
+    assert(query(".ta-errors"), "Невалидный файл не отклонён сервером");
+    equal(query("[data-image-input]", block).files[0].name, "bad.png");
+    selectImage(query(".te-block--image", editorRoot("statement")),
+      imageFile("fixed.png", "red"));
+    await submit();
+    assert(query("[data-reopened]"), "Исправленный файл не принят");
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("red"));
+  },
+
+  "Регрессия: потеря ожидаемой замены не сохраняет старый рисунок как новый": async () => {
+    await open("proof");
+    const before = blocks("statement").find((block) => block.type === "image").alt;
+    const originalBytes = await readAssetBytes(statementImages()[0]);
+    const body = post();
+    body.set("grade", "9");
+    body.set("replacement_slots", JSON.stringify(["triangle_abc"]));
+    const response = await fetch("/task-editor?card=proof", {
+      method: "POST",
+      body,
+      credentials: "same-origin",
+      headers: { "X-Requested-With": "fetch" },
+    });
+    assert(response.status === 422, `Ожидался HTTP 422, получен ${response.status}`);
+    const html = await response.text();
+    assert(html.includes("Файл замены рисунка не передан"),
+      "Сервер не сообщил о потере файла замены");
+    await open("proof");
+    equal(await readAssetBytes(statementImages()[0]), originalBytes);
+    equal(blocks("statement").find((block) => block.type === "image").alt, before);
+  },
+
+  "Заголовок «Условие» внутри рамки fieldset с верхним отступом": async () => {
+    await open("proof");
+    const legends = all(".task-author fieldset.ta-section > legend");
+    const condition = legends.find((item) => item.textContent === "Условие");
+    const card = legends.find((item) => item.textContent === "Карточка задания");
+    const criteria = legends.find((item) => item.textContent.includes("Критерии оценивания"));
+    assert(condition && card && criteria, "Заголовки секций не найдены");
+    equal(all("h1, h2, h3").filter((item) => item.textContent.trim() === "Условие").length, 0,
+      "Заголовок «Условие» продублирован");
+    const rect = condition.getBoundingClientRect();
+    const box = condition.parentElement.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const cardBox = card.parentElement.getBoundingClientRect();
+    assert(rect.top > box.top + 4, "Заголовок «Условие» не внутри рамки fieldset");
+    assert(parseFloat(getComputedStyle(condition.parentElement).paddingTop) >= 8,
+      "Нет нормального верхнего отступа");
+    assert(Math.abs((rect.top - box.top) - (cardRect.top - cardBox.top)) < 1,
+      "Отступ «Условия» не согласован с «Карточкой задания»");
+    const criteriaOffset = criteria.getBoundingClientRect().top -
+      criteria.parentElement.getBoundingClientRect().top;
+    assert(Math.abs((rect.top - box.top) - criteriaOffset) < 1,
+      "Отступ «Условия» не согласован с «Критериями оценивания»");
+    for (const legend of [card, condition, criteria]) {
+      const content = legend.nextElementSibling.getBoundingClientRect();
+      const heading = legend.getBoundingClientRect();
+      assert(content.top > heading.bottom && Math.abs(content.left - heading.left) < 1,
+        `Содержимое секции «${legend.textContent}» не под заголовком`);
+    }
   }
 };
 

@@ -20,5 +20,5 @@ def block_editor(blocks, field="blocks", label="Блоки"):
 
 
 @register.inclusion_tag("bank/editor/task_form.html")
-def task_editor_form(editor):
-    return author_form_context(editor)
+def task_editor_form(editor, image_sources=None):
+    return author_form_context(editor, image_sources=image_sources)
