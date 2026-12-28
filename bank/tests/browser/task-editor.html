@@ -38,5 +38,10 @@
   </form>
   <p><a href="/task-form-tests.html">Проверки типов</a> · <a href="/tests.html">Проверки формул</a></p>
 </main>
+<script>
+  document.addEventListener("task-form:submit-started", () => {
+    document.querySelector("[data-reopened]")?.remove();
+  });
+</script>
 </body>
 </html>

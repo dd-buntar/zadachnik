@@ -1,4 +1,4 @@
-{% load bank_editor %}
+{% load bank_editor bank_display %}
 <div class="task-author" data-task-form>
   {% if errors %}
   <div class="ta-errors" data-task-errors role="alert">
@@ -90,5 +90,13 @@
       <p class="ta-warning" data-match-warning role="status" hidden>Правильный ответ не выбран</p>
     </fieldset>
   </template>
+  <button type="button" class="ta-button" data-open-preview>Предпросмотр</button>
+  <template data-preview-blocks>{% block_prototypes %}</template>
+  <dialog class="task-author ta-preview" data-task-preview aria-label="Предпросмотр задания">
+    <button type="button" class="ta-button" data-close-preview autofocus>Вернуться к редактированию</button>
+    <h2>Как задание увидит ученик</h2>
+    <p class="ta-help">Здесь можно примерить способ ответа. Введённое в предпросмотре не сохраняется.</p>
+    <div data-preview-content></div>
+  </dialog>
   <noscript>Для редактирования задания включите JavaScript.</noscript>
 </div>

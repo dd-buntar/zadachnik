@@ -168,25 +168,25 @@
     figure.appendChild(image);
   }
 
+  function imageSource(block, sources) {
+    if (block.file || block.replacementExpected) {
+      return block.previewUrl;
+    }
+    return block.slot && Object.prototype.hasOwnProperty.call(sources, block.slot)
+      ? sources[block.slot] : null;
+  }
+
   function fillImageFigure(figure, block, sources) {
     figure.replaceChildren();
     figure.className = "te-image-placeholder";
     figure.setAttribute("data-image-slot", block.slot);
     figure.setAttribute("data-image-state", imageFigureState(block));
     figure.removeAttribute("data-image-unavailable");
-    if (block.previewUrl) {
-      createImageElement(figure, block.previewUrl, block, "data-image-preview");
-    } else if (block.file || block.replacementExpected) {
+    var source = imageSource(block, sources);
+    if (typeof source === "string" && source) {
+      createImageElement(figure, source, block, block.file ? "data-image-preview" : "data-image-source");
+    } else if (block.file || block.replacementExpected || block.slot) {
       showImageUnavailable(figure);
-    } else if (block.slot) {
-      var source = Object.prototype.hasOwnProperty.call(sources, block.slot)
-        ? sources[block.slot]
-        : null;
-      if (typeof source === "string" && source) {
-        createImageElement(figure, source, block, "data-image-source");
-      } else {
-        showImageUnavailable(figure);
-      }
     }
     return figure;
   }
@@ -481,7 +481,7 @@
     };
   };
 
-  BlockEditor.prototype.serialize = function () {
+  BlockEditor.prototype.serialize = function (forPreview) {
     var result = [];
     for (var i = 0; i < this.blocks.length; i += 1) {
       var block = this.blocks[i];
@@ -497,11 +497,10 @@
           display: block.display === true
         });
       } else if (block.type === "image") {
-        result.push({
-          type: "image",
-          slot: block.slot,
-          alt: block.alt.trim() === "" ? "" : block.alt,
-        });
+        var alt = block.alt.trim() === "" ? "" : block.alt;
+        result.push(forPreview
+          ? { type: "image", alt: alt, src: imageSource(block, this.imageSources) }
+          : { type: "image", slot: block.slot, alt: alt });
       }
     }
     return result;
@@ -1390,6 +1389,7 @@
 
   window.ZadachnikBlockEditor = {
     mount: mount,
+    previewBlocks: function (root) { return root.__taskEditor.serialize(true); },
     collectFiles: collectFiles,
     collectReplacementSlots: collectReplacementSlots,
     dispose: dispose

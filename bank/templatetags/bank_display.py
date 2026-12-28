@@ -14,3 +14,14 @@ def render_blocks(blocks, image_sources=None):
             if block["kind"] == "image":
                 block["src"] = image_sources.get(block["slot"])
     return {"blocks": rendered}
+
+
+@register.inclusion_tag("bank/display/_blocks.html")
+def block_prototypes():
+    """Inert markup for rendering unsaved blocks with the same display template."""
+    return {"blocks": [
+        {"kind": "text"},
+        {"kind": "latex", "display": False},
+        {"kind": "latex", "display": True},
+        {"kind": "image", "src": "about:blank"},
+    ]}

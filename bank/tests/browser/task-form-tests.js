@@ -10,6 +10,18 @@ const rows = (group) => all(`[data-${group}] > .ta-row`);
 const blocks = (name) => JSON.parse(query(`[data-field="${name}"] [data-payload]`).value);
 const post = () => new frame.contentWindow.FormData(form());
 const answers = () => JSON.parse(post().get("answer_rows"));
+const preview = () => query("[data-task-preview]");
+
+function showPreview() {
+  query("[data-open-preview]").click();
+  assert(preview().open, "Предпросмотр не открылся");
+  return preview();
+}
+
+function closePreview() {
+  query("[data-close-preview]", preview()).click();
+  assert(!preview().open, "Предпросмотр не закрылся");
+}
 
 function assert(ok, message) {
   if (!ok) throw new Error(message);
@@ -31,7 +43,7 @@ function open(scenario = "new") {
   return navigate(() => { frame.src = `/task-editor?card=${scenario}`; });
 }
 
-function submit() {
+function submit(action = () => query('button[type="submit"]').click()) {
   return new Promise((resolve) => {
     const root = query("[data-task-form]");
     const finish = (event) => {
@@ -41,7 +53,7 @@ function submit() {
     };
     frame.addEventListener("load", finish, { once: true });
     root.addEventListener("task-form:submitted", finish, { once: true });
-    query('button[type="submit"]').click();
+    action();
   });
 }
 
@@ -133,6 +145,300 @@ function uploadedFiles(formData = post()) {
 }
 
 const cases = {
+  "Предпросмотр пяти сценариев: ученические поля без авторского ключа": async () => {
+    for (const scenario of ["number", "choice", "matching", "extended", "proof"]) {
+      await open(scenario);
+      if (scenario === "number") set(field("numeric_answer"), "987654321,123", "input");
+      if (scenario === "matching") {
+        const state = answers();
+        const wrongIndex = state.options.findIndex((row) => row.ref !== state.elements[0].answer);
+        all('[type="checkbox"]', rows("matching-rules")[0])[wrongIndex].click();
+      }
+      editText(editorRoot("solution"), "PRIVATE_SOLUTION_934");
+      if (["proof", "extended"].includes(scenario)) {
+        editText(editorRoot("criteria"), "PRIVATE_CRITERIA_715");
+      }
+      const state = answers();
+      const number = field("numeric_answer").value;
+      const keyMarkers = [number, ...(state?.options || []).map((row) => row.ref),
+        ...(state?.elements || []).map((row) => row.ref)].filter(Boolean);
+      if (scenario === "choice" || scenario === "extended") {
+        assert(keyMarkers.includes(state.answer), "Демонстрационная карточка без ключа");
+      }
+      const dialog = showPreview();
+      assert(dialog.textContent.includes(blocks("statement")[0].value), "Условие не показано");
+      for (const marker of [...keyMarkers, "PRIVATE_SOLUTION_934", "PRIVATE_CRITERIA_715",
+        "numeric_answer", "answer_rows", "correct_option",
+        "data-match-answer", "data-image-slot", "storage_key", "csrfmiddlewaretoken"]) {
+        assert(!dialog.outerHTML.includes(marker), `В разметку ${scenario} попало ${marker}`);
+      }
+      assert(!query("script, template, [type=hidden], [checked], [selected]", dialog),
+        "В предпросмотр передано скрытое состояние или предвыбран ответ");
+      const inputs = all("input, select", dialog);
+      equal(inputs.map((input) => input.form), inputs.map(() => null));
+      if (scenario === "number") {
+        equal(inputs.map((input) => [input.type, input.inputMode, input.value]), [["text", "decimal", ""]]);
+        set(inputs[0], "14,5", "input");
+      } else if (scenario === "matching") {
+        equal(inputs.length, state.elements.length);
+        inputs.forEach((select, index) => {
+          equal(select.tagName, "SELECT");
+          equal(select.value, "");
+          equal([...select.options].map((item) => item.value), ["",
+            ...state.options.flatMap((row, position) =>
+              state.elements[index].allowed.includes(row.ref) ? [String(position + 1)] : [])]);
+          set(select, select.options[1].value);
+        });
+      } else if (scenario === "proof") {
+        equal(inputs.map((input) => [input.type, input.checked]), [["checkbox", false]]);
+        assert(dialog.textContent.includes("Закончил решение"), "Нет отметки о завершении доказательства");
+        inputs[0].click();
+      } else {
+        equal(inputs.map((input) => [input.type, input.checked]),
+          state.options.map(() => ["radio", false]));
+        if (scenario === "extended") assert(dialog.textContent.includes("комбинацию"), "Нет пояснения");
+        inputs[0].click();
+        inputs[1].click();
+        equal(inputs.filter((input) => input.checked).length, 1);
+      }
+      closePreview();
+      equal(answers(), state);
+      equal(field("numeric_answer").value, number);
+    }
+  },
+
+  "Текущий предпросмотр: пробелы, абзацы, формула и порядок новых и сохранённых рисунков": async () => {
+    await open("proof");
+    const url = frame.contentWindow.location.href;
+    const statement = editorRoot("statement");
+    editText(statement, "  Новое условие\n\nАбзац  ");
+    query("[data-edit-formula]", statement).click();
+    query("[data-source-mode]", statement).click();
+    set(query("[data-formula-source]", statement), "\\sqrt{123}", "input");
+    query("[data-placement-display]", statement).click();
+    query("[data-formula-confirm]", statement).click();
+    query('[data-action="add-image"]', statement).click();
+    const newImage = imageBlocks(statement).at(-1);
+    selectImage(newImage, imageFile("new-preview.png", "blue"));
+    query('[data-op="up"]', newImage).click();
+    query('[data-op="up"]', imageBlocks(statement)[1]).click();
+    const latestText = query(".te-textarea", statement);
+    latestText.focus();
+    set(latestText, "  Последний ввод\n\nАбзац  ", "input");
+    const version = blocks("statement");
+    let dialog = showPreview();
+    const mixed = query(".task-blocks", dialog);
+    equal([...mixed.children].map((item) => item.tagName), ["SPAN", "DIV", "SPAN", "FIGURE", "FIGURE", "SPAN"]);
+    equal(query(".task-text", mixed).textContent, latestText.value);
+    const formula = query('[data-display="true"]', mixed);
+    equal(formula?.dataset.latex, "\\sqrt{123}");
+    assert(query(".katex-display", formula), "Не показана новая формула на отдельной строке");
+    const images = all("img", mixed);
+    for (const image of images) await waitForImage(image);
+    equal(images.map((image) => image.naturalWidth), [2, 96]);
+    equal(images.map((image) => image.alt), ["", "Равнобедренный треугольник ABC с медианой AM"]);
+    assert(!query("figcaption", mixed), "Рисунок получил видимую подпись");
+    closePreview();
+    equal(blocks("statement"), version);
+    assert(latestText === query(".te-textarea", statement), "Редактор был пересоздан");
+    latestText.focus();
+    set(latestText, "  Ещё одна правка\n\nТекст  ", "input");
+    dialog = showPreview();
+    equal(query(".task-text", dialog).textContent, latestText.value);
+    closePreview();
+    equal(frame.contentWindow.location.href, url);
+    equal(uploadedFiles().map(([, file]) => file.name), ["new-preview.png"]);
+    const unedited = await (await fetch(url)).text();
+    assert(!unedited.includes("Ещё одна правка"), "Предпросмотр изменил исходную карточку");
+
+    await open();
+    dialog = showPreview();
+    assert(dialog.textContent.includes("Условие пока не заполнено.") && query('input[type="text"]', dialog),
+      "Пустая карточка не открылась в предпросмотре");
+    closePreview();
+  },
+
+  "Выбор и комбинация: содержимое рядом с радио, формулы и рисунок без подписи выбираются щелчком": async () => {
+    for (const scenario of ["choice", "extended"]) {
+      await open(scenario);
+      query("[data-add-option]").click();
+      const last = rows("options").at(-1);
+      query('[data-action="add-image"]', last).click();
+      selectImage(imageBlocks(last)[0], imageFile("option.png", "blue"));
+      const key = answers();
+      const dialog = showPreview();
+      const choices = all(".ta-preview-choice", dialog);
+      assert(!/Вариант \d/.test(dialog.textContent), "Осталась видимая подпись варианта");
+      const radios = all('input[type="radio"]', dialog);
+      equal(new Set(radios.map((radio) => radio.name)).size, 1);
+      const first = choices[0];
+      const content = query(".task-blocks", first);
+      assert(radios[0].getBoundingClientRect().right < content.getBoundingClientRect().left,
+        "Переключатель должен быть слева от блоков ответа");
+      const name = query(`#${radios[0].getAttribute("aria-labelledby")}`, dialog);
+      assert(name === content && name.textContent.trim(), "Нет имени из содержимого ответа");
+      query(".katex", first).click();
+      assert(radios[0].checked && frame.contentDocument.activeElement === radios[0],
+        "Щелчок по формуле не выбрал и не сфокусировал радио");
+      if (scenario === "extended") {
+        const text = query(".task-text", choices[1]);
+        assert(text && query(".katex", choices[1]), "Потеряны блоки комбинации");
+        text.click();
+        assert(radios[1].checked && !radios[0].checked, "Щелчок по тексту не сменил ответ");
+      }
+      const image = query("img", choices.at(-1));
+      await waitForImage(image);
+      assert(image.naturalWidth > 0 && image.alt === "", "Нет рисунка с пустым alt");
+      assert(radios.at(-1).getAttribute("aria-label"), "Нет доступного имени для рисунка без подписи");
+      image.click();
+      equal(radios.map((radio) => radio.checked), radios.map((radio) => radio === radios.at(-1)));
+      closePreview();
+      equal(answers(), key);
+      assert(all('input[type="radio"]', showPreview()).every((radio) => !radio.checked),
+        "Пробный выбор сохранился после закрытия");
+      closePreview();
+    }
+  },
+
+  "Соответствие: буквы, компактная таблица и номера allowed после перестановки": async () => {
+    await open("matching");
+    const original = answers();
+    equal(original.elements[0].answer, original.options[1].ref);
+    all('input[type="checkbox"]', rows("matching-rules")[0])[0].click();
+    const restricted = answers().elements;
+
+    function checkTable(numbers) {
+      const dialog = showPreview();
+      const sections = all("fieldset", dialog);
+      equal(sections.slice(-3).map((section) => query("legend", section).textContent),
+        ["Установите соответствие", "Варианты ответа", "Ответ"]);
+      equal(all(".ta-preview-match-item > span", sections.at(-3)).map((item) => item.textContent),
+        ["А)", "Б)", "В)"]);
+      equal(all(".ta-preview-match-item > span", sections.at(-2)).map((item) => item.textContent),
+        ["1)", "2)", "3)"]);
+      const table = query("table", dialog);
+      const headings = all("th", table);
+      equal(headings.map((item) => item.textContent), ["А", "Б", "В"]);
+      const selects = all("td > select", table);
+      equal(selects.length, headings.length);
+      selects.forEach((select, index) => {
+        equal(select.getAttribute("aria-labelledby"), headings[index].id);
+        equal(select.value, "");
+        equal([...select.options].map((item) => [item.value, item.textContent]),
+          (index === 0 ? ["", ...numbers] : ["", "1", "2", "3"]).map((number) => [number, number]));
+      });
+      assert(!/Вариант \d|Ответ для элемента|Выберите вариант/.test(dialog.textContent),
+        "Остались служебные подписи");
+      set(selects[0], numbers[0]);
+      closePreview();
+    }
+
+    checkTable(["2", "3"]);
+    query("[data-down]", rows("options")[0]).click();
+    equal(answers().options[0].ref, original.elements[0].answer);
+    equal(answers().elements, restricted);
+    checkTable(["1", "3"]);
+    equal(answers().elements, restricted);
+    equal(query("select", rows("matching-rules")[0]).value, original.elements[0].answer);
+
+    try {
+      frame.width = "360";
+      for (let count = 0; count < 5; count += 1) query("[data-add-element]").click();
+      const dialog = showPreview();
+      const scroll = query(".ta-preview-match-scroll", dialog);
+      equal(all("table select", dialog).length, 8);
+      equal(all("th", scroll).at(-1).textContent, "Ж");
+      assert(scroll.scrollWidth > scroll.clientWidth && dialog.scrollWidth === dialog.clientWidth,
+        "На узком экране должна прокручиваться таблица, а не весь диалог");
+      closePreview();
+    } finally {
+      frame.width = "1000";
+    }
+  },
+
+  "F-04: настоящая отправка блокирует правки и повтор до перехода": async () => {
+    await open("number");
+    const source = field("source");
+    set(source, "Источник на момент отправки", "input");
+    const statement = editorRoot("statement");
+    editText(statement, "  Условие на момент отправки\n\nАбзац  ");
+    const textarea = query(".te-textarea", statement);
+    const expected = blocks("statement");
+    const page = frame.contentWindow;
+    const doc = frame.contentDocument;
+    const originalFetch = page.fetch;
+    let responsePending;
+    const arrived = new Promise((resolve) => { responsePending = resolve; });
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let calls = 0;
+    page.fetch = async (...args) => {
+      calls += 1;
+      try {
+        const response = await originalFetch(...args);
+        responsePending(response);
+        await gate;
+        return response;
+      } catch (error) {
+        responsePending(null);
+        throw error;
+      }
+    };
+    source.focus();
+    const result = submit(() => form().requestSubmit(query('button[type="submit"]')));
+    try {
+      assert((await arrived)?.redirected, "Сервер не подтвердил реальную отправку");
+      assert(form().inert && query(".ta-send-status").checkVisibility() &&
+        query(".ta-send-status").textContent.includes("отправляется"), "Нет блокировки или статуса");
+      for (const control of [source, textarea, query('[data-action="add-image"]', statement)]) {
+        control.focus();
+        assert(doc.activeElement !== control, "Доступен фокус в заблокированной форме");
+      }
+      doc.execCommand("insertText", false, " лишний ввод");
+      equal(source.value, "Источник на момент отправки");
+      equal(blocks("statement"), expected);
+      form().requestSubmit();
+      equal(calls, 1);
+    } finally {
+      release();
+      await result;
+    }
+    assert(query("[data-reopened]"), "Карточка не открылась после отправки");
+    await navigate(() => frame.contentWindow.location.reload());
+    equal(field("source").value, "Источник на момент отправки");
+    equal(blocks("statement"), expected);
+  },
+
+  "F-04: сетевая ошибка возвращает доступ и сохраняет выбранный файл для повтора": async () => {
+    await open("number");
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    const image = imageBlocks(statement)[0];
+    selectImage(image, imageFile("retry.png", "blue"));
+    const page = frame.contentWindow;
+    const originalFetch = page.fetch;
+    let reject;
+    page.fetch = () => new Promise((_, fail) => { reject = fail; });
+    const pending = submit();
+    try {
+      assert(form().inert, "Форма не заблокирована во время запроса");
+    } finally {
+      reject(new page.TypeError("Network error"));
+      page.fetch = originalFetch;
+    }
+    equal(await pending, 0);
+    assert(!form().inert && !query(".ta-send-status").textContent, "Блокировка осталась после сбоя");
+    const error = query(".ta-errors");
+    assert(error?.textContent.includes("Проверьте соединение") &&
+      frame.contentDocument.activeElement === error, "Нет сфокусированного сообщения о сети");
+    equal(query("[data-image-input]", image).files[0].name, "retry.png");
+    field("source").focus();
+    equal(frame.contentDocument.activeElement === field("source"), true);
+    await submit();
+    assert(query("[data-reopened]"), "Повторная отправка не прошла");
+    equal(await readAssetBytes(statementImages()[0]), decodedBytes("blue"));
+  },
+
   "Пять демонстрационных карточек проходят TaskEditor и открываются снова": async () => {
     for (const scenario of ["number", "choice", "matching", "extended", "proof"]) {
       await open(scenario);
@@ -218,6 +524,25 @@ const cases = {
     assert(query("[data-reopened]"), "Явно выбранный ответ не принят");
   },
 
+  "P3-02: развёрнутая задача не назначает ключ при повторном добавлении варианта": async () => {
+    await open("extended");
+    const before = answers();
+    const index = before.options.findIndex((row) => row.ref === before.answer);
+    query("[data-remove]", rows("options")[index]).click();
+    set(field("grade"), "10");
+    equal(await submit(), 422);
+    assert(query(".ta-errors")?.textContent.includes("Класс"), "Не показана ошибка класса");
+    query("[data-add-option]").click();
+    set(query(".te-textarea", rows("options").at(-1)), "Возвращённая комбинация", "input");
+    showPreview();
+    closePreview();
+    equal(answers().answer, "");
+    assert(!query('input[name="correct_option"]:checked'), "Ключ назначился без действия автора");
+    set(field("grade"), "9");
+    equal(await submit(), 422);
+    assert(query(".ta-errors")?.textContent.includes("Правильный ответ"), "Сервер принял пустой ключ");
+  },
+
   "Соответствие: allowed, повтор значения, перестановка и P3-02": async () => {
     await open("matching");
     const before = answers();
@@ -240,10 +565,11 @@ const cases = {
     equal(answers().elements[0].answer, "");
     assert(!all("option", rule).some((item) => item.value === correct), "Можно выбрать запрещённый ответ");
     assert(query("[data-match-warning]", rule).checkVisibility(), "Нет предупреждения");
+    set(field("grade"), "10");
+    equal(await submit(), 422);
+    assert(!answers().elements[0].allowed.includes(correct), "Ограничение потерялось после ошибки");
     checkbox.click();
     equal(query("select", rule).value, "");
-    set(field("grade"), "10");
-    await submit();
     equal(answers().elements[0].answer, "");
     equal(answers().elements[0].blocks, before.elements[1].blocks);
     set(field("grade"), "9");
@@ -708,8 +1034,10 @@ const cases = {
     assert(!query("figcaption, .te-image-alt, .te-image-label"), "Видны подписи под рисунком");
   },
 
-  "F-01: замена сохранённого triangle_abc при 10 → HTTP 422 → 9 сохраняет новые байты": async () => {
+  "F-01/F-03: замена triangle_abc и видимая ошибка при 10 → HTTP 422 → 9": async () => {
     await open("proof");
+    await submit();
+    assert(query("[data-reopened]"), "Нет исходного сообщения об успехе");
     const statement = editorRoot("statement");
     const formerAlt = blocks("statement").find((block) => block.type === "image").alt;
     const formerBytes = await readAssetBytes(statementImages()[0]);
@@ -719,13 +1047,38 @@ const cases = {
     const savedImage = query("img[data-image-source]", image);
     await waitForImage(savedImage);
     equal(savedImage.alt, formerAlt, "Прежнее описание не использовано как HTML alt");
-    setImageAlt(image, "Новая замена");
     selectImage(image, imageFile("new_triangle.png", "green"));
+    const alt = query(".te-alt-input", image);
+    alt.focus();
+    setImageAlt(image, "Новая замена");
+    const dialog = showPreview();
+    const replacement = query('.task-image img[alt="Новая замена"]', dialog);
+    await waitForImage(replacement);
+    assert(replacement.src.startsWith("blob:") && replacement.naturalHeight === 2,
+      "Предпросмотр показал старый рисунок вместо замены");
+    closePreview();
     set(field("grade"), "10");
     const documentBeforeError = frame.contentDocument;
+    const submitButton = query('button[type="submit"]');
+    submitButton.scrollIntoView({ block: "end", behavior: "instant" });
+    const viewportHeight = frame.contentWindow.innerHeight;
+    assert(field("grade").getBoundingClientRect().bottom < 0 &&
+      submitButton.getBoundingClientRect().bottom <= viewportHeight,
+      "Проверка должна отправлять длинную форму снизу");
+    const latestText = query(".te-textarea", statement);
+    latestText.focus({ preventScroll: true });
+    const changed = "  Последний ввод перед отправкой\n\nАбзац  ";
+    set(latestText, changed, "input");
     equal(await submit(), 422);
     assert(frame.contentDocument === documentBeforeError, "Страница перезагрузилась при HTTP 422");
-    assert(query(".ta-errors"), "Ошибка формы не показана");
+    assert(!form().inert && !query(".ta-send-status").textContent, "Блокировка осталась после HTTP 422");
+    const error = query(".ta-errors");
+    assert(error?.textContent.includes("Класс"), "Ошибка класса не показана");
+    assert(!query("[data-reopened]"), "Старое сообщение об успехе осталось");
+    equal(frame.contentDocument.activeElement === error, true);
+    const rect = error.getBoundingClientRect();
+    assert(rect.top >= 0 && rect.bottom <= viewportHeight, "Ошибку не прокрутили в видимую область");
+    equal(latestText.value, changed);
     image = query(".te-block--image", statement);
     assert(query("img[data-image-preview]", image), "Выбранная замена потеряна после HTTP 422");
     equal(query("[data-image-input]", image).files[0].name, "new_triangle.png");
@@ -735,11 +1088,15 @@ const cases = {
     const index = blocks("statement").findIndex((block) => block.type === "image");
     equal(await readBytes(formData.get(`content.statement[${index}]`)), decodedBytes("green"));
 
+    equal(await submit(), 422);
+    equal(all(".ta-errors").length, 1);
+    equal(all(".ta-errors li").length, 1);
     set(field("grade"), "9");
     await submit();
     assert(query("[data-reopened]"), "Замена сохранённого рисунка не прошла проверку");
     await navigate(() => frame.contentWindow.location.reload());
     const reopened = blocks("statement").find((block) => block.type === "image");
+    equal(blocks("statement")[0].value, changed);
     equal(reopened.slot, "triangle_abc");
     equal(reopened.alt, "Новая замена");
     const figure = statementImages()[0];
@@ -772,6 +1129,15 @@ const cases = {
     selectImage(images[0], imageFile("a.png", "blue"));
     selectImage(images[1], imageFile("b.png", "green"));
     set(field("numeric_answer"), "0,5");
+    const dialog = showPreview();
+    const photoOnly = query(".task-blocks", dialog);
+    equal([...photoOnly.children].map((item) => item.tagName), ["FIGURE", "FIGURE"]);
+    equal(photoOnly.textContent, "");
+    for (const image of all("img", photoOnly)) {
+      await waitForImage(image);
+      assert(image.naturalWidth > 0 && image.alt === "", "Нет фотографии без подписи");
+    }
+    closePreview();
     await submit();
     assert(query("[data-reopened]"), "Условие из двух рисунков не принято");
     equal(blocks("statement").map((block) => block.alt), ["", ""]);

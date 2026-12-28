@@ -205,6 +205,40 @@
     fitInlineMathIn(scope);
   }
 
+  function createBlocks(blocks, template) {
+    var container = template.content.firstElementChild.cloneNode(false);
+    for (var block of blocks) {
+      var node;
+      if (block.type === "text") {
+        node = template.content.querySelector(".task-text").cloneNode(true);
+        node.textContent = block.value;
+      } else if (block.type === "latex") {
+        var mode = block.display ? "display" : "inline";
+        node = template.content.querySelector(".task-math--" + mode).cloneNode(true);
+        node.dataset.latex = block.value;
+        node.firstElementChild.textContent = block.value;
+      } else if (block.type === "image") {
+        node = template.content.querySelector(".task-image").cloneNode(true);
+        node.removeAttribute("data-image-slot");
+        const image = node.firstElementChild;
+        var unavailable = function () {
+          var label = document.createElement("span");
+          label.textContent = "Рисунок недоступен.";
+          image.replaceWith(label);
+        };
+        if (block.src) {
+          image.addEventListener("error", unavailable, { once: true });
+          image.src = block.src;
+          image.alt = block.alt;
+        } else {
+          unavailable();
+        }
+      }
+      container.appendChild(node);
+    }
+    return container;
+  }
+
   function refit() {
     fitInlineMathIn(document);
   }
@@ -227,6 +261,7 @@
   }
 
   window.ZadachnikDisplay = {
+    createBlocks: createBlocks,
     render: render,
     refit: refit,
     complexityError: complexityError,

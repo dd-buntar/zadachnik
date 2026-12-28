@@ -8,7 +8,17 @@
     return node;
   }
 
-  function init(root) {
+  function matchingLetter(index) {
+    const alphabet = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
+    let label = "";
+    do {
+      label = alphabet[index % alphabet.length] + label;
+      index = Math.floor(index / alphabet.length) - 1;
+    } while (index >= 0);
+    return label;
+  }
+
+  function init(root, formIndex) {
     const find = (selector) => root.querySelector(selector);
     const form = root.closest("form");
     if (!form) return;
@@ -23,6 +33,10 @@
     const singleWarning = find("[data-single-warning]");
     const rowTemplate = find("[data-editor-row]");
     const ruleTemplate = find("[data-rule-row]");
+    const openPreview = find("[data-open-preview]");
+    const preview = find("[data-task-preview]");
+    const previewContent = preview.querySelector("[data-preview-content]");
+    const blockTemplate = find("[data-preview-blocks]");
     const initial = JSON.parse(find('script[type="application/json"]').textContent);
     const drafts = new Map();
     const existingRefs = new Set([...(initial.options || []), ...(initial.elements || [])]
@@ -31,6 +45,13 @@
     let scenario = type.value;
     let draft;
     let extendedPoints = isExtended(scenario) ? points.value : "";
+
+    const sendStatus = document.createElement("div");
+    sendStatus.className = "ta-send-status";
+    sendStatus.setAttribute("role", "status");
+    form.before(sendStatus);
+    // Student controls must not belong to the author form or its FormData.
+    form.after(preview);
 
     function isExtended(value) {
       return value === "extended" || value === "proof";
@@ -196,6 +217,155 @@
       return { ref: row.ref, blocks: JSON.parse(row.payload.value) };
     }
 
+    function previewBlocks(editor) {
+      const blocks = window.ZadachnikBlockEditor.previewBlocks(editor);
+      return window.ZadachnikDisplay.createBlocks(blocks, blockTemplate);
+    }
+
+    function previewSection(parent, label) {
+      const section = document.createElement("fieldset");
+      section.className = "ta-section";
+      const legend = document.createElement("legend");
+      legend.textContent = label;
+      section.append(legend);
+      parent.append(section);
+      return section;
+    }
+
+    function previewInput(type, text) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = type;
+      label.append(input);
+      if (text) label.append(` ${text}`);
+      return label;
+    }
+
+    function previewChoices() {
+      const title = scenario === "extended"
+        ? "Выберите одну комбинацию ответов на все подпункты" : "Варианты ответа";
+      const section = previewSection(previewContent, title);
+      if (!draft.options.length) section.append("Варианты пока не добавлены.");
+      draft.options.forEach((row, index) => {
+        const item = document.createElement("div");
+        item.className = "ta-row ta-preview-choice";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = `preview-choice-${formIndex}`;
+        const blocks = previewBlocks(row.editor);
+        blocks.id = `${radio.name}-label-${index + 1}`;
+        if (blocks.textContent.trim() || blocks.querySelector("img[alt]:not([alt=''])")) {
+          radio.setAttribute("aria-labelledby", blocks.id);
+        } else {
+          radio.setAttribute("aria-label", `Вариант ${index + 1}`);
+        }
+        blocks.addEventListener("click", () => {
+          radio.focus({ preventScroll: true });
+          radio.click();
+        });
+        item.append(radio, blocks);
+        section.append(item);
+      });
+    }
+
+    function previewMatching() {
+      const elements = previewSection(previewContent, "Установите соответствие");
+      const options = previewSection(previewContent, "Варианты ответа");
+      const appendItem = (section, editor, marker) => {
+        const item = document.createElement("div");
+        const label = document.createElement("span");
+        item.className = "ta-row ta-preview-match-item";
+        label.textContent = `${marker})`;
+        item.append(label, previewBlocks(editor));
+        section.append(item);
+      };
+      if (!draft.elements.length) elements.append("Элементы пока не добавлены.");
+      if (!draft.options.length) options.append("Варианты пока не добавлены.");
+      draft.elements.forEach((row, index) => appendItem(elements, row.editor, matchingLetter(index)));
+      draft.options.forEach((row, index) => appendItem(options, row.editor, index + 1));
+      if (!draft.elements.length) return;
+
+      const scroll = document.createElement("div");
+      scroll.className = "ta-preview-match-scroll";
+      scroll.tabIndex = 0;
+      scroll.setAttribute("role", "region");
+      scroll.setAttribute("aria-label", "Таблица ответа");
+      const table = document.createElement("table");
+      const headings = table.createTHead().insertRow();
+      const cells = table.createTBody().insertRow();
+      draft.elements.forEach((element, index) => {
+        const heading = document.createElement("th");
+        heading.id = `preview-match-${formIndex}-${index + 1}`;
+        heading.scope = "col";
+        heading.textContent = matchingLetter(index);
+        headings.append(heading);
+        const select = document.createElement("select");
+        select.setAttribute("aria-labelledby", heading.id);
+        select.append(option("", ""));
+        draft.options.forEach((row, position) => {
+          if (element.allowed.includes(row.ref)) {
+            const number = String(position + 1);
+            select.append(option(number, number));
+          }
+        });
+        select.disabled = select.options.length === 1;
+        cells.insertCell().append(select);
+      });
+      scroll.append(table);
+      previewSection(previewContent, "Ответ").append(scroll);
+    }
+
+    function showPreview() {
+      if (submitting) return;
+      previewContent.replaceChildren();
+      const statement = previewSection(previewContent, "Условие");
+      const content = previewBlocks(find('[data-task-editor][data-field="statement"]'));
+      if (!content.childNodes.length) content.textContent = "Условие пока не заполнено.";
+      statement.append(content);
+
+      const hint = previewBlocks(find('[data-task-editor][data-field="hint"]'));
+      if (hint.childNodes.length) {
+        const details = document.createElement("details");
+        details.className = "ta-section";
+        const summary = document.createElement("summary");
+        summary.textContent = "Подсказка";
+        details.append(summary, hint);
+        details.addEventListener("toggle", () => {
+          if (details.open) window.ZadachnikDisplay.render(hint);
+        });
+        previewContent.append(details);
+      }
+
+      if (scenario === "number") {
+        const label = previewInput("text", "");
+        label.prepend("Числовой ответ ");
+        label.querySelector("input").inputMode = "decimal";
+        const section = previewSection(previewContent, "Ответ");
+        const help = document.createElement("p");
+        help.className = "ta-help";
+        help.textContent = "Десятичную дробь вводите через запятую.";
+        section.append(label, help);
+      } else if (scenario === "proof") {
+        const section = previewSection(previewContent, "Доказательство");
+        const help = document.createElement("p");
+        help.textContent = "Запишите доказательство. Конечный ответ не требуется.";
+        section.append(help, previewInput("checkbox", "Закончил решение"));
+      } else if (scenario === "matching") {
+        previewMatching();
+      } else {
+        previewChoices();
+      }
+      openPreview.focus({ preventScroll: true });
+      preview.showModal();
+      window.ZadachnikDisplay.render(preview);
+    }
+
+    openPreview.addEventListener("click", showPreview);
+    preview.querySelector("[data-close-preview]").addEventListener("click", () => preview.close());
+    preview.addEventListener("close", () => {
+      if (!preview.open) previewContent.replaceChildren();
+    });
+
     function appendUploads(formData, replacements) {
       function visit(editor, path) {
         for (const item of window.ZadachnikBlockEditor.collectFiles(editor)) {
@@ -258,6 +428,9 @@
         list.appendChild(item);
       });
       block.replaceChildren(title, list);
+      block.setAttribute("tabindex", "-1");
+      block.focus({ preventScroll: true });
+      block.scrollIntoView({ block: "start", behavior: "instant" });
     }
 
     function clearErrors() {
@@ -292,14 +465,18 @@
     let submitting = false;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (submitting) return;
+      if (submitting || preview.open) return;
       submitting = true;
       const submitter = event.submitter;
       let status = 0;
       let navigating = false;
+      let failure;
       try {
         const body = new FormData(form, submitter);
-        if (submitter) submitter.disabled = true;
+        form.inert = true;
+        sendStatus.textContent = "Задание отправляется…";
+        clearErrors();
+        root.dispatchEvent(new CustomEvent("task-form:submit-started", { bubbles: true }));
         const action = submitter?.hasAttribute("formaction") ? submitter.formAction : form.action;
         const response = await fetch(action, {
           method: "POST",
@@ -312,17 +489,16 @@
           navigating = true;
           return;
         }
-        if (response.ok) {
-          clearErrors();
-          return;
-        }
-        showErrors(response.status, await response.text());
+        if (!response.ok) failure = await response.text();
       } catch (error) {
-        showErrors(0, "");
+        status = 0;
+        failure = "";
       } finally {
         if (!navigating) {
           submitting = false;
-          if (submitter) submitter.disabled = false;
+          form.inert = false;
+          sendStatus.textContent = "";
+          if (failure !== undefined) showErrors(status, failure);
           root.dispatchEvent(new CustomEvent("task-form:submitted", { detail: { status } }));
         }
       }
