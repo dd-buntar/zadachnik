@@ -8,6 +8,7 @@ $stand = .\.venv\Scripts\python.exe -m bank.tests.browser_stand
 """
 
 import argparse
+import json
 import os
 import shutil
 import struct
@@ -432,8 +433,17 @@ class TaskStandHandler(SimpleHTTPRequestHandler):
             field: payload[field]
             for field in ("kind", "content", "key", "max_points", "grade", "difficulty", "source")
         }, asset_links=links)
+        location = "/task-editor?" + urlencode({"card": slug})
+        if self.headers.get("Accept") == "application/json":
+            body = json.dumps({"saved": True, "location": location}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.send_response(303)
-        self.send_header("Location", "/task-editor?" + urlencode({"card": slug}))
+        self.send_header("Location", location)
         self.end_headers()
 
 

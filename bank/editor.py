@@ -72,10 +72,12 @@ class TaskEditor:
 
     def __init__(
         self, data=None, *, files=None, task=None, actor=None, expected_replacements=(),
+        asset_links=None,
     ):
         if task is not None:
             self._require_edit_access(actor, task)
         self.task = task
+        self.asset_links = asset_links
         self.initial = {} if task is None else _initial_data(task)
         self.data = self.initial if data is None else data
         self.is_bound = data is not None
@@ -277,9 +279,10 @@ class TaskEditor:
 
         metadata = self.metadata.cleaned_data
         original = {} if self.task is None else self.task.content
-        old_slots = {} if self.task is None else {
-            link.slot: link.asset for link in self.task.asset_links.select_related("asset")
-        }
+        links = self.asset_links
+        if links is None:
+            links = () if self.task is None else self.task.asset_links.select_related("asset")
+        old_slots = {link.slot: link.asset for link in links}
         images, assets = {}, {}
         pending_replacements = set(self.expected_replacements)
 

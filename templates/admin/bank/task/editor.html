@@ -1,0 +1,76 @@
+{% extends "admin/base_site.html" %}
+{% load bank_editor bank_display %}
+
+{% block extrahead %}
+  {{ block.super }}
+  {% if can_edit %}
+    {% include "bank/editor/task_form_assets.html" %}
+  {% else %}
+    {% include "bank/display/assets.html" %}
+  {% endif %}
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Главная</a>
+    {% if task_list_url %} &rsaquo; <a href="{{ task_list_url }}">Общие задания</a>{% endif %}
+    &rsaquo; {{ title }}
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% if can_edit %}
+    {% if transport_error %}
+      <div data-task-errors role="alert"><ul><li>{{ transport_error }}</li></ul></div>
+    {% endif %}
+    <form method="post" enctype="multipart/form-data" novalidate data-csrf-cookie="{{ csrf_cookie }}">
+      {% csrf_token %}
+      {% if task %}<input type="hidden" name="edit_token" value="{{ edit_token }}">{% endif %}
+      {% task_editor_form editor image_sources=image_sources %}
+      <div class="submit-row"><button type="submit">Сохранить</button></div>
+    </form>
+  {% else %}
+    <p>Только просмотр.</p>
+    <dl>
+      <dt>Тема</dt><dd>{{ task.topic }}</dd>
+      <dt>Класс</dt><dd>{{ task.grade }}</dd>
+      <dt>Источник</dt><dd>{{ task.source }}</dd>
+      <dt>Сложность</dt><dd>{{ task.difficulty }}</dd>
+      <dt>Максимум баллов</dt><dd>{{ task.max_points }}</dd>
+    </dl>
+    {% with data=editor.initial %}
+      <h2>Условие</h2>
+      {% render_blocks data.statement image_sources %}
+      {% if task.kind == "number" %}<p>Правильный ответ: {{ data.answer }}</p>{% endif %}
+      {% if data.options %}
+        <h2>Варианты ответа</h2>
+        <ol>
+          {% for option in data.options %}
+            <li>
+              {% render_blocks option.blocks image_sources %}
+              {% if option.ref == data.answer %}<strong>Правильный вариант</strong>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+      {% if data.elements %}
+        <h2>Соответствие</h2>
+        <ol>
+          {% for element in data.elements %}
+            <li>
+              {% render_blocks element.blocks image_sources %}
+              Допустимые варианты:
+              {% for option in data.options %}
+                {% if option.ref in element.allowed %}{{ forloop.counter }}{% if option.ref == element.answer %} (правильный){% endif %};{% endif %}
+              {% endfor %}
+            </li>
+          {% endfor %}
+        </ol>
+      {% endif %}
+      {% if data.has_final_answer == "no" %}<p>Доказательство без конечного ответа.</p>{% endif %}
+      {% if data.criteria %}<h2>Критерии оценивания</h2>{% render_blocks data.criteria image_sources %}{% endif %}
+      {% if data.hint %}<h2>Подсказка</h2>{% render_blocks data.hint image_sources %}{% endif %}
+      {% if data.solution %}<h2>Эталонное решение</h2>{% render_blocks data.solution image_sources %}{% endif %}
+    {% endwith %}
+  {% endif %}
+{% endblock %}

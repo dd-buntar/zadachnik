@@ -46,13 +46,15 @@
 }
 
 .task-author .ta-metadata input,
-.task-author .ta-metadata select {
+.task-author .ta-metadata select,
+.task-author .ta-metadata textarea {
   display: block;
   box-sizing: border-box;
   width: 100%;
 }
 
 .task-author .ta-metadata input,
+.task-author .ta-metadata textarea,
 .task-author input[name="numeric_answer"],
 .task-author select,
 .task-author .ta-button {
@@ -62,6 +64,10 @@
   padding: .35rem .55rem;
   background: #fff;
   color: inherit;
+}
+
+.task-author .ta-metadata textarea {
+  resize: vertical;
 }
 
 .task-author input[readonly] {

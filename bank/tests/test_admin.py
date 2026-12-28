@@ -31,6 +31,7 @@ class TopicAdminTests(TestCase):
     def test_staff_with_only_topic_permissions_can_manage_topics(self):
         self.assertFalse(self.admin.is_superuser)
         self.assertContains(self.client.get(self.list_url), self.topic.name)
+        self.assertNotContains(self.client.get(self.change_url), "/admin/r/")
         self.assertRedirects(self.client.post(self.add_url, {"name": "  Алгебра  "}), self.list_url)
         self.assertTrue(Topic.objects.filter(name="Алгебра").exists())
         self.assertRedirects(self.client.post(self.change_url, {"name": " Планиметрия "}), self.list_url)
@@ -114,7 +115,7 @@ class TopicAdminTests(TestCase):
         self.assertEqual(Task.objects.filter(topic=self.topic).count(), 2)
 
     def test_no_reverse_lookups_or_bulk_delete(self):
-        for model in (Task, TaskAsset, Asset):
+        for model in (TaskAsset, Asset):
             self.assertFalse(admin_site.is_registered(model))
         task = create_task(self.topic, self.teacher)
         for lookup in ("tasks", "tasks__id", "tasks__owner_id"):

@@ -1,8 +1,10 @@
 from collections.abc import Mapping
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
+
+from .edit_state import require_task_edit_token
 
 from accounts import AccessDenied, AccessReason, require_access_for_update
 
@@ -18,7 +20,12 @@ PRIVATE_TASK_ACTION = "bank.tasks.private.manage"
 SHARED_TASK_ACTION = "bank.tasks.shared.manage"
 
 
-def _lock_actor(actor):
+def _lock_actor(actor, *, admin_permission=None):
+    if admin_permission is not None:
+        context = require_access_for_update(actor, SHARED_TASK_ACTION)
+        if not context.user.has_perm(admin_permission):
+            raise PermissionDenied
+        return context
     role = getattr(actor, "role", None)
     action = SHARED_TASK_ACTION if role == "admin" else PRIVATE_TASK_ACTION
     return require_access_for_update(actor, action)
@@ -119,6 +126,7 @@ def create_task(
     key,
     assets=None,
     images=None,
+    admin_only=False,
 ):
     """Create a personal teacher card or a shared card of an administrator."""
     metadata = validate_task_metadata(
@@ -136,8 +144,10 @@ def create_task(
 
     stored_keys = []
     try:
-        with transaction.atomic():
-            context = _lock_actor(actor)
+        with transaction.atomic(durable=admin_only):
+            context = _lock_actor(
+                actor, admin_permission="bank.add_task" if admin_only else None
+            )
             owner_id = context.user.pk if context.role == "teacher" else None
             _ensure_assets_accessible(existing_assets, actor_id=context.user.pk)
             task = Task(
@@ -171,6 +181,8 @@ def update_task(
     key,
     assets=None,
     images=None,
+    admin_only=False,
+    edit_token=None,
 ):
     """Replace the editable card content and exact asset links atomically."""
     metadata = validate_task_metadata(
@@ -188,9 +200,13 @@ def update_task(
 
     stored_keys = []
     try:
-        with transaction.atomic():
-            context = _lock_actor(actor)
+        with transaction.atomic(durable=admin_only):
+            context = _lock_actor(
+                actor, admin_permission="bank.change_task" if admin_only else None
+            )
             task = _lock_task(context, task_id)
+            if admin_only:
+                require_task_edit_token(task, edit_token)
             _ensure_assets_accessible(existing_assets, actor_id=context.user.pk)
 
             task.topic = topic

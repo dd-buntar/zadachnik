@@ -32,6 +32,12 @@ function equal(actual, expected) {
     `${JSON.stringify(actual)} ≠ ${JSON.stringify(expected)}`);
 }
 
+function warnsBeforeUnload(win = frame.contentWindow) {
+  const event = new win.Event("beforeunload", { cancelable: true });
+  win.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 function navigate(action) {
   return new Promise((resolve) => {
     frame.addEventListener("load", resolve, { once: true });
@@ -145,6 +151,181 @@ function uploadedFiles(formData = post()) {
 }
 
 const cases = {
+  "Отказы сохранения оставляют документ, многострочный источник, ключ и рисунок": async () => {
+    await open();
+    const win = frame.contentWindow;
+    const doc = frame.contentDocument;
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    selectImage(imageBlocks(statement)[0], imageFile("retry.png", "blue"));
+    set(field("source"), "FIPI\n2026", "input");
+    set(field("numeric_answer"), "0,5", "input");
+    const ack = (content) => new win.Response(JSON.stringify(content), {
+      headers: { "Content-Type": "application/json" },
+    });
+    const replies = [
+      () => ({ status: 0, ok: false, type: "opaqueredirect" }),
+      () => new win.Response("<html>Вход</html>", { headers: { "Content-Type": "text/html" } }),
+      () => new win.Response("{", { headers: { "Content-Type": "application/json" } }),
+      () => ack({ saved: true }),
+      () => ack({ saved: true, location: "//example.invalid/" }),
+      () => ack({ saved: true, location: "/\\example.invalid/" }),
+      ...[403, 409, 422, 500].map((status) => () => new win.Response(
+        '<div data-task-errors><ul><li>Отказ сервера</li></ul></div>', { status }
+      )),
+      () => { throw new win.TypeError("Connection lost"); },
+    ];
+    const originalFetch = win.fetch;
+    try {
+      for (const reply of replies) {
+        win.fetch = async () => reply();
+        await submit();
+        equal(frame.contentDocument === doc, true);
+        equal(field("source").value, "FIPI\n2026");
+        equal(field("numeric_answer").value, "0,5");
+        equal(query("[data-image-input]").files[0].name, "retry.png");
+        equal(warnsBeforeUnload(), true);
+        equal(form().inert, false);
+        assert(query(".ta-errors")?.textContent.trim(), "Нет сообщения об ошибке");
+      }
+    } finally {
+      win.fetch = originalFetch;
+    }
+    set(field("grade"), "10");
+    equal(await submit(), 422);
+    equal(field("source").value, "FIPI\n2026");
+    set(field("grade"), "9");
+    await submit();
+    equal(field("source").value, "FIPI\n2026");
+    equal(warnsBeforeUnload(), false);
+    set(field("difficulty"), "3");
+    await submit();
+    equal(field("source").value, "FIPI\n2026");
+  },
+
+  "Несохранённые изменения: новая форма, открытая карточка и предпросмотр не предупреждают": async () => {
+    for (const scenario of ["new", "number", "choice", "matching", "extended", "proof"]) {
+      await open(scenario);
+      equal(warnsBeforeUnload(), false);
+      const statement = editorRoot("statement");
+      query('[data-action="toggle-blocks"]', statement).click();
+      query('[data-action="toggle-blocks"]', statement).click();
+      const dialog = showPreview();
+      const trial = query("input, select", dialog);
+      if (trial?.type === "text") set(trial, "123", "input");
+      else if (trial?.tagName === "SELECT") set(trial, trial.options[1].value);
+      else trial?.click();
+      closePreview();
+      equal(warnsBeforeUnload(), false);
+    }
+  },
+
+  "Несохранённые изменения: поля, тип и правильные ответы": async () => {
+    await open("number");
+    const source = field("source");
+    const original = source.value;
+    set(source, "Новый источник", "input");
+    equal(warnsBeforeUnload(), true);
+    set(source, original, "input");
+    equal(warnsBeforeUnload(), false);
+    set(field("task_type"), "extended");
+    equal(warnsBeforeUnload(), true);
+    set(field("task_type"), "number");
+    equal(warnsBeforeUnload(), false);
+    set(field("numeric_answer"), "1", "input");
+    equal(warnsBeforeUnload(), true);
+
+    for (const scenario of ["choice", "extended"]) {
+      await open(scenario);
+      const radios = all('[data-correct-choice] input');
+      const originalAnswer = radios.find((radio) => radio.checked);
+      radios.find((radio) => !radio.checked).click();
+      equal(warnsBeforeUnload(), true);
+      originalAnswer.click();
+      equal(warnsBeforeUnload(), false);
+    }
+
+    await open("matching");
+    const answer = query("[data-match-answer]");
+    const originalAnswer = answer.value;
+    set(answer, [...answer.options].find(({ value }) => value && value !== originalAnswer).value);
+    equal(warnsBeforeUnload(), true);
+    set(answer, originalAnswer);
+    equal(warnsBeforeUnload(), false);
+    query('[data-allowed] input[type="checkbox"]').click();
+    equal(warnsBeforeUnload(), true);
+  },
+
+  "Несохранённые изменения: черновик формулы, отмена и применение": async () => {
+    await open("number");
+    const statement = editorRoot("statement");
+    function openFormula() {
+      query("[data-edit-formula]", statement).click();
+      return query("[data-formula-dialog]", statement);
+    }
+    let dialog = openFormula();
+    equal(warnsBeforeUnload(), false);
+    query("[data-example]", dialog).click();
+    equal(warnsBeforeUnload(), true);
+    query("[data-formula-cancel]", dialog).click();
+    equal(warnsBeforeUnload(), false);
+
+    dialog = openFormula();
+    query("[data-source-mode]", dialog).click();
+    equal(warnsBeforeUnload(), false);
+    set(query("[data-formula-source]", dialog), "\\frac{1}{5}", "input");
+    equal(warnsBeforeUnload(), true);
+    query("[data-formula-confirm]", dialog).click();
+    equal(blocks("statement").find((block) => block.type === "latex").value, "\\frac{1}{5}");
+    equal(warnsBeforeUnload(), true);
+  },
+
+  "Несохранённые изменения: добавление, перестановка и удаление блоков и строк": async () => {
+    await open("number");
+    const statement = editorRoot("statement");
+    query('[data-action="add-text"]', statement).click();
+    equal(warnsBeforeUnload(), true);
+    all('[data-op="del"]', statement).at(-1).click();
+    equal(warnsBeforeUnload(), false);
+    all('[data-op="up"]', statement)[1].click();
+    equal(warnsBeforeUnload(), true);
+    all('[data-op="down"]', statement)[0].click();
+    equal(warnsBeforeUnload(), false);
+    all('[data-op="del"]', statement)[0].click();
+    equal(warnsBeforeUnload(), true);
+
+    await open("matching");
+    query("[data-add-element]").click();
+    equal(warnsBeforeUnload(), true);
+    query("[data-remove]", rows("elements").at(-1)).click();
+    equal(warnsBeforeUnload(), false);
+  },
+
+  "Несохранённые изменения: загрузка, замена без изменения JSON и удаление рисунка": async () => {
+    await open();
+    const statement = editorRoot("statement");
+    query('[data-action="add-image"]', statement).click();
+    selectImage(imageBlocks(statement)[0], imageFile("new.png", "red"));
+    equal(warnsBeforeUnload(), true);
+    query('[data-op="del"]', statement).click();
+    equal(warnsBeforeUnload(), false);
+
+    await open("proof");
+    const proof = editorRoot("statement");
+    const before = blocks("statement");
+    query('[data-action="toggle-blocks"]', proof).click();
+    equal(warnsBeforeUnload(), false);
+    selectImage(imageBlocks(proof)[0], imageFile("replacement.png", "blue"));
+    equal(blocks("statement"), before);
+    equal(warnsBeforeUnload(), true);
+
+    await open("proof");
+    const reopened = editorRoot("statement");
+    query('[data-action="toggle-blocks"]', reopened).click();
+    query('[data-op="del"]', imageBlocks(reopened)[0]).click();
+    equal(warnsBeforeUnload(), true);
+  },
+
   "Предпросмотр пяти сценариев: ученические поля без авторского ключа": async () => {
     for (const scenario of ["number", "choice", "matching", "extended", "proof"]) {
       await open(scenario);
@@ -387,7 +568,11 @@ const cases = {
     source.focus();
     const result = submit(() => form().requestSubmit(query('button[type="submit"]')));
     try {
-      assert((await arrived)?.redirected, "Сервер не подтвердил реальную отправку");
+      const response = await arrived;
+      assert(response?.ok && !response.redirected, "Сервер не подтвердил реальную отправку");
+      const acknowledgement = await response.clone().json();
+      assert(acknowledgement.saved === true && acknowledgement.location.startsWith("/task-editor?card="),
+        "Нет явного подтверждения записи карточки");
       assert(form().inert && query(".ta-send-status").checkVisibility() &&
         query(".ta-send-status").textContent.includes("отправляется"), "Нет блокировки или статуса");
       for (const control of [source, textarea, query('[data-action="add-image"]', statement)]) {
@@ -429,7 +614,7 @@ const cases = {
     equal(await pending, 0);
     assert(!form().inert && !query(".ta-send-status").textContent, "Блокировка осталась после сбоя");
     const error = query(".ta-errors");
-    assert(error?.textContent.includes("Проверьте соединение") &&
+    assert(error?.textContent.includes("Сохранение не подтверждено") &&
       frame.contentDocument.activeElement === error, "Нет сфокусированного сообщения о сети");
     equal(query("[data-image-input]", image).files[0].name, "retry.png");
     field("source").focus();
@@ -997,10 +1182,13 @@ const cases = {
     set(field("grade"), "10");
     const documentBeforeError = frame.contentDocument;
     const tokenBeforeError = query('[name="csrfmiddlewaretoken"]').value;
+    equal(warnsBeforeUnload(), true);
     equal(await submit(), 422);
     assert(frame.contentDocument === documentBeforeError, "Страница перезагрузилась при HTTP 422");
+    equal(warnsBeforeUnload(), true);
     assert(query(".ta-errors"), "Ошибка формы не показана");
     equal(field("grade").value, "10");
+    equal(field("numeric_answer").value, "0,5");
     equal(query('[name="csrfmiddlewaretoken"]').value, tokenBeforeError, "CSRF-токен потерян");
     equal(blocks("statement"), [
       { type: "image", slot: "", alt: "Синий" },
@@ -1019,7 +1207,12 @@ const cases = {
     equal(formData.get("replacement_slots"), "[]");
 
     set(field("grade"), "9");
+    const win = frame.contentWindow;
+    let warnedOnSave;
+    win.addEventListener("pagehide", () => { warnedOnSave = warnsBeforeUnload(win); }, { once: true });
     await submit();
+    equal(warnedOnSave, false);
+    equal(warnsBeforeUnload(), false);
     assert(query("[data-reopened]"), "Повторная отправка без выбора файла не прошла");
     const saved = blocks("statement");
     equal(saved.map((block) => block.alt), ["Синий", "Красный"]);

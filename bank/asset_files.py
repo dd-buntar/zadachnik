@@ -14,6 +14,11 @@ logger = logging.getLogger(__name__)
 _FILE_NAME = re.compile(r"[0-9a-f]{32}\.(?:png|jpg)")
 
 
+def open_asset(asset):
+    """Open the file of an already authorized Asset."""
+    return default_storage.open(asset.storage_key, "rb")
+
+
 def _try_lock(key):
     # Одна транзакционная блокировка на ключ у записи и у обоих путей очистки.
     # Коллизия хеша приводит лишь к пропуску занятого ключа.

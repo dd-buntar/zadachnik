@@ -55,6 +55,11 @@ def decode_task_form(post):
     if scenario not in dict(SCENARIOS):
         raise ValueError("Выберите тип задания.")
     data = {field: post.get(field, "") for field in METADATA_LABELS}
+    if "source_text" in post:
+        source = decode_editor_json(post["source_text"])
+        if type(source) is not str:
+            raise ValueError("Не удалось прочитать источник задания.")
+        data["source"] = source
     data["kind"] = "extended" if scenario == "proof" else scenario
     if data["kind"] == "extended":
         data["has_final_answer"] = "no" if scenario == "proof" else "yes"

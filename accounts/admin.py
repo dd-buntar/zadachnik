@@ -13,5 +13,13 @@ class ZadachnikAdminSite(AdminSite):
             return False
         return True
 
+    def get_urls(self):
+        # У служебного сайта нет публичных страниц объектов. Shortcut ищет их
+        # напрямую через ContentType, минуя выборку зарегистрированного Admin.
+        return [
+            url for url in super().get_urls()
+            if getattr(url, "name", None) != "view_on_site"
+        ]
+
 
 admin_site = ZadachnikAdminSite()

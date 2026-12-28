@@ -542,7 +542,12 @@
   BlockEditor.prototype.updatePayload = function () {
     if (this.payload) {
       this.payload.value = JSON.stringify(this.serialize());
+      this.notifyEdit();
     }
+  };
+
+  BlockEditor.prototype.notifyEdit = function () {
+    this.root.dispatchEvent(new CustomEvent("task-editor:edit", { bubbles: true }));
   };
 
   BlockEditor.prototype.updateHint = function () {
@@ -1135,6 +1140,7 @@
   BlockEditor.prototype.updatePreview = function () {
     var latex = this.builder.value;
     var display = this.radioDisplay.checked;
+    this.notifyEdit();
 
     if (latex.trim() === "") {
       this.clearFieldError();
@@ -1258,6 +1264,7 @@
     this.clearFieldError();
     this.resetPreview();
     this.setConfirmEnabled(false);
+    this.notifyEdit();
 
     if (state && this.ownsTextTarget(state.target)) {
       var target = state.target;
@@ -1377,6 +1384,22 @@
     return root && root.__taskEditor ? root.__taskEditor.collectReplacementSlots() : [];
   }
 
+  function editState(root) {
+    var editor = root.__taskEditor;
+    if (!editor) return [];
+    var draft = editor.dialogState;
+    var original = draft && draft.mode === "edit" ? editor.getBlock(draft.blockId) : null;
+    var formulaChanged = draft && (
+      editor.builder.value !== (original ? original.value : "") ||
+      (original && editor.radioDisplay.checked !== original.display)
+    );
+    return [
+      editor.payload.value, editor.blocks.length, Boolean(formulaChanged),
+      ...editor.collectFiles().flatMap(function (upload) { return [upload.index, upload.file]; }),
+      ...editor.collectReplacementSlots()
+    ];
+  }
+
   function dispose(root) {
     if (root && root.__taskEditor && typeof root.__taskEditor.dispose === "function") {
       root.__taskEditor.dispose();
@@ -1392,6 +1415,7 @@
     previewBlocks: function (root) { return root.__taskEditor.serialize(true); },
     collectFiles: collectFiles,
     collectReplacementSlots: collectReplacementSlots,
+    editState: editState,
     dispose: dispose
   };
 

@@ -10,7 +10,7 @@ class TaskMetadataForm(forms.Form):
     topic = forms.ModelChoiceField(label="Тема", queryset=Topic.objects.order_by("name"))
     grade = forms.IntegerField(label="Класс")
     kind = forms.ChoiceField(label="Тип задания", choices=Task.Kind.choices)
-    source = forms.CharField(label="Источник")
+    source = forms.CharField(label="Источник", widget=forms.Textarea(attrs={"rows": 2}))
     difficulty = forms.IntegerField(label="Сложность")
     max_points = forms.IntegerField(label="Максимум баллов", required=False)
 

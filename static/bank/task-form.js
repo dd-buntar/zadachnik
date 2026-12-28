@@ -18,6 +18,20 @@
     return label;
   }
 
+  async function savedLocation(response) {
+    if (response.redirected || !response.ok ||
+        response.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json") return null;
+    try {
+      const { saved, location } = await response.json();
+      if (saved !== true || typeof location !== "string" ||
+          !location.startsWith("/") || location.startsWith("//")) return null;
+      const target = new URL(location, window.location.origin);
+      return target.origin === window.location.origin ? target.href : null;
+    } catch {
+      return null;
+    }
+  }
+
   function init(root, formIndex) {
     const find = (selector) => root.querySelector(selector);
     const form = root.closest("form");
@@ -38,6 +52,8 @@
     const previewContent = preview.querySelector("[data-preview-content]");
     const blockTemplate = find("[data-preview-blocks]");
     const initial = JSON.parse(find('script[type="application/json"]').textContent);
+    const cardFields = root.querySelectorAll(".ta-metadata :is(input, select, textarea), [name=numeric_answer]");
+    const sectionEditors = root.querySelectorAll("[data-task-editor]");
     const drafts = new Map();
     const existingRefs = new Set([...(initial.options || []), ...(initial.elements || [])]
       .map((row) => row.ref));
@@ -45,6 +61,7 @@
     let scenario = type.value;
     let draft;
     let extendedPoints = isExtended(scenario) ? points.value : "";
+    let initialState;
 
     const sendStatus = document.createElement("div");
     sendStatus.className = "ta-send-status";
@@ -55,6 +72,39 @@
 
     function isExtended(value) {
       return value === "extended" || value === "proof";
+    }
+
+    function editState() {
+      const state = Array.from(cardFields, (field) => field.value);
+      state.push(isExtended(scenario) ? points.value : extendedPoints);
+      const editors = [...sectionEditors];
+      for (const [type, { options, elements, answer }] of drafts) {
+        if (!options.length && !elements.length && !answer) continue;
+        state.push(JSON.stringify([
+          type, answer, options.map((row) => row.ref),
+          elements.map((row) => [row.ref, row.allowed, row.answer]),
+        ]));
+        editors.push(...options.map((row) => row.editor), ...elements.map((row) => row.editor));
+      }
+      for (const editor of editors) {
+        // Keep File references and positions: two files can have identical metadata.
+        state.push(null, ...window.ZadachnikBlockEditor.editState(editor));
+      }
+      return state;
+    }
+
+    function warnBeforeUnload(event) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+
+    function syncUnloadWarning() {
+      if (!initialState) return;
+      const state = editState();
+      const dirty = state.length !== initialState.length ||
+        state.some((value, index) => value !== initialState[index]);
+      if (dirty) window.addEventListener("beforeunload", warnBeforeUnload);
+      else window.removeEventListener("beforeunload", warnBeforeUnload);
     }
 
     function newRef() {
@@ -190,6 +240,7 @@
       renderList(draft.elements, elementList, "Элемент", false);
       singleWarning.hidden = !singleChoice || Boolean(draft.answer);
       rules.replaceChildren(...draft.elements.map(renderRule));
+      syncUnloadWarning();
     }
 
     function openScenario(value) {
@@ -396,7 +447,7 @@
       }
     }
 
-    function showErrors(status, htmlText) {
+    function showErrors(status, htmlText, message) {
       let heading = "Исправьте ошибки в задании";
       let messages = [];
       if (htmlText) {
@@ -408,9 +459,9 @@
         }
       }
       if (!messages.length) {
-        messages = status === 0
-          ? ["Не удалось отправить форму. Проверьте соединение и повторите попытку."]
-          : ["Сервер не принял задание. Исправьте ошибки и повторите отправку."];
+        messages = [message || (status === 403
+          ? "Доступ запрещён или проверка CSRF не прошла. Проверьте вход и права в другой вкладке."
+          : "Сохранение не подтверждено. Проверьте список заданий перед повторной отправкой.")];
       }
       let block = root.querySelector(".ta-errors");
       if (!block) {
@@ -444,7 +495,14 @@
     });
     addOption.addEventListener("click", () => addRow("options"));
     addElement.addEventListener("click", () => addRow("elements"));
+    root.addEventListener("task-editor:edit", syncUnloadWarning);
+    for (const event of ["input", "change"]) {
+      root.addEventListener(event, ({ target }) => {
+        if (!target.closest("[data-task-editor]")) syncUnloadWarning();
+      });
+    }
     form.addEventListener("formdata", ({ formData }) => {
+      formData.set("source_text", JSON.stringify(find('[name="source"]').value));
       const replacements = new Set();
       appendUploads(formData, replacements);
       formData.set("replacement_slots", JSON.stringify([...replacements]));
@@ -471,8 +529,14 @@
       let status = 0;
       let navigating = false;
       let failure;
+      let message;
       try {
         const body = new FormData(form, submitter);
+        const cookieName = form.dataset.csrfCookie;
+        if (cookieName) {
+          const cookie = document.cookie.split("; ").find((item) => item.startsWith(`${cookieName}=`));
+          if (cookie) body.set("csrfmiddlewaretoken", cookie.slice(cookieName.length + 1));
+        }
         form.inert = true;
         sendStatus.textContent = "Задание отправляется…";
         clearErrors();
@@ -482,23 +546,32 @@
           method: "POST",
           body,
           credentials: "same-origin",
+          headers: { Accept: "application/json" },
+          redirect: "manual",
         });
         status = response.status;
-        if (response.redirected) {
-          window.location.assign(response.url);
+        const target = await savedLocation(response);
+        if (target) {
+          window.removeEventListener("beforeunload", warnBeforeUnload);
+          window.location.assign(target);
           navigating = true;
           return;
         }
-        if (!response.ok) failure = await response.text();
+        failure = response.ok || response.type === "opaqueredirect" ? "" : await response.text();
+        if (response.type === "opaqueredirect" || response.redirected) {
+          message = "Сервер перенаправил запрос. Если сеанс завершился, войдите в другой вкладке, не закрывая редактор.";
+        }
       } catch (error) {
         status = 0;
         failure = "";
+        message = "Связь прервалась. Сохранение не подтверждено: проверьте список заданий перед повторной отправкой.";
       } finally {
         if (!navigating) {
           submitting = false;
           form.inert = false;
           sendStatus.textContent = "";
-          if (failure !== undefined) showErrors(status, failure);
+          syncUnloadWarning();
+          if (failure !== undefined) showErrors(status, failure, message);
           root.dispatchEvent(new CustomEvent("task-form:submitted", { detail: { status } }));
         }
       }
@@ -510,6 +583,7 @@
       answer: initial.answer || ""
     });
     openScenario(scenario);
+    initialState = editState();
   }
 
   document.querySelectorAll("[data-task-form]").forEach(init);
