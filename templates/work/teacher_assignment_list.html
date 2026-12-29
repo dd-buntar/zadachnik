@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Выданные работы — Задачник.{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет учителя">
+    <a href="{% url 'accounts:student_list' %}">Мои ученики</a>
+    <span aria-hidden="true"> · </span>
+    <a href="{% url 'bank:template_list' %}">Шаблоны работ</a>
+  </nav>
+  <h1>Выданные работы</h1>
+  {% if assignments %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Название</th><th>Ученик</th><th>Класс</th><th>Дата выдачи</th><th>Срок</th><th>Статус</th></tr></thead>
+        <tbody>
+          {% for assignment in assignments %}
+            <tr>
+              <td>{{ assignment.title }}</td>
+              <td>{{ assignment.first_name }} {{ assignment.initial }}.</td>
+              <td>{{ assignment.grade }}</td>
+              <td>{{ assignment.issued_on|date:"d.m.Y" }}</td>
+              <td>{% if assignment.due_on %}{{ assignment.due_on|date:"d.m.Y" }}{% else %}Без срока{% endif %}</td>
+              <td>{{ assignment.status }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>Вы пока не выдали ни одной работы.</p>
+  {% endif %}
+{% endblock %}

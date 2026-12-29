@@ -25,4 +25,10 @@ def issue(
     )
 
 
-__all__ = ["issue", "preview_issue"]
+def list_teacher_assignments(*, actor):
+    from .services import list_teacher_assignments as list_assignments
+
+    return list_assignments(actor=actor)
+
+
+__all__ = ["issue", "list_teacher_assignments", "preview_issue"]

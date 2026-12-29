@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from accounts.access import (
@@ -22,6 +23,36 @@ from . import _VERSION_NOT_PROVIDED
 from .models import Answer, Assignment, Deadline, Item, ItemAsset, Operation, Stage
 
 MOSCOW = ZoneInfo("Europe/Moscow")
+
+
+@transaction.atomic
+def list_teacher_assignments(*, actor):
+    """Return only the fields displayed in the teacher's assignment list."""
+    teacher = require_access_for_update(actor, AccessAction.MANAGE_STUDENTS).user
+    latest_deadline = Deadline.objects.filter(stage_id=OuterRef("pk")).order_by("-revision")
+    current_stage = (
+        Stage.objects.filter(assignment_id=OuterRef("pk")).order_by("-number")
+        .annotate(due_on=Subquery(latest_deadline.values("due_on")[:1]))
+    )
+    rows = (
+        Assignment.objects.filter(student__teacher_id=teacher.pk)
+        .annotate(due_on=Subquery(current_stage.values("due_on")[:1]))
+        .order_by("-issued_at", "-pk")
+        .values_list("header__title", "student__user__first_name", "student__initial",
+                     "student__grade", "issued_at", "due_on", "status")
+    )
+    return [
+        {
+            "title": title,
+            "first_name": first_name,
+            "initial": initial,
+            "grade": grade,
+            "issued_on": issued_at.astimezone(MOSCOW).date(),
+            "due_on": due_on,
+            "status": Assignment.Status(status).label,
+        }
+        for title, first_name, initial, grade, issued_at, due_on, status in rows
+    ]
 
 
 def preview_issue(*, actor, template_id):

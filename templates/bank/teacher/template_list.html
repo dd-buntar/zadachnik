@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Шаблоны работ — Задачник.{% endblock %}
 {% block content %}
-  <nav aria-label="Кабинет учителя"><a href="{% url 'accounts:student_list' %}">Мои ученики</a></nav>
+  <nav aria-label="Кабинет учителя">
+    <a href="{% url 'accounts:student_list' %}">Мои ученики</a>
+    <span aria-hidden="true"> · </span>
+    <a href="{% url 'work:teacher_assignment_list' %}">Выданные работы</a>
+  </nav>
   <div class="page-heading">
     <h1>Шаблоны работ</h1>
     <a class="button" href="{% url 'bank:template_create' %}">Создать шаблон</a>

@@ -12,7 +12,7 @@ from accounts import AccessAction, AccessDenied, AccessReason
 from accounts.services import list_teacher_students
 from accounts.views import require_http_access
 
-from . import issue, preview_issue
+from . import issue, list_teacher_assignments, preview_issue
 from .forms import IssueForm
 
 
@@ -23,6 +23,19 @@ WORK_KINDS = {
     "exam": "Экзаменационный вариант",
     "mixed": "Смешанная работа",
 }
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD"])
+def teacher_assignment_list(request):
+    access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS)
+    if denied is not None:
+        return denied
+    try:
+        assignments = list_teacher_assignments(actor=access.user)
+    except AccessDenied:
+        raise PermissionDenied("Доступ запрещён.") from None
+    return render(request, "work/teacher_assignment_list.html", {"assignments": assignments})
 
 
 @never_cache
