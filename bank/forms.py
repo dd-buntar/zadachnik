@@ -2,7 +2,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 
 from .images import validate_image
-from .models import Task, Topic
+from .models import Task, Template, Topic
 from .validators import TEST_KINDS, validate_task_metadata
 
 
@@ -21,6 +21,13 @@ class TaskFilterForm(forms.Form):
             field: value.pk if field == "topic" else value
             for field, value in self.cleaned_data.items() if value
         }
+
+
+class TemplateForm(forms.Form):
+    title = forms.CharField(label="Название")
+    description = forms.CharField(label="Описание", required=False, strip=False, widget=forms.Textarea(attrs={"rows": 3}))
+    direction = forms.ChoiceField(label="Направление", choices=Task.Exam.choices)
+    kind = forms.ChoiceField(label="Вид работы", choices=Template.Kind.choices)
 
 
 class TaskMetadataForm(forms.Form):

@@ -1,6 +1,8 @@
 <article class="bank-entry" id="task-{{ card.pk }}">
   <header class="bank-card-header">
-    {% if in_list %}<h2>Задание №{{ card.pk }}</h2>{% else %}<h1>Задание №{{ card.pk }}</h1>{% endif %}
+    {% if position %}<h3>Задание №{{ position }}</h3>
+    {% elif in_list %}<h2>Задание №{{ card.pk }}</h2>
+    {% else %}<h1>Задание №{{ card.pk }}</h1>{% endif %}
     {% if card.owner_id %}
       <span class="bank-badge bank-badge--personal">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2"/></svg>
@@ -12,12 +14,16 @@
         Общее
       </span>
     {% endif %}
-    {% if in_list %}
+    {% if picker %}
+      <button class="button button-secondary" type="submit" name="action" value="detail:{{ card.pk }}" aria-label="Открыть задание №{{ card.pk }}">Открыть</button>
+    {% elif in_list and not position and not picking_detail %}
       <a class="bank-open" href="{% url 'bank:task_detail' card.pk %}{% if query %}?{{ query }}{% endif %}" aria-label="Открыть задание №{{ card.pk }}">Открыть <span aria-hidden="true">→</span></a>
     {% endif %}
   </header>
   <p class="bank-meta">{{ card.grade }} класс · {{ card.topic_name }} · {{ card.kind_label }}</p>
-  {% if in_list %}
+  {% if position %}
+    {% include "bank/display/_task_content.html" with card=card lazy_images=True heading="h4" only %}
+  {% elif in_list %}
     {% include "bank/display/_task_content.html" with card=card lazy_images=True heading="h3" only %}
   {% else %}
     {% include "bank/display/_task_content.html" with card=card lazy_images=False heading="h2" only %}
@@ -27,4 +33,11 @@
     <span>Максимум баллов: {{ card.max_points }}</span>
     <span>Источник: <span class="bank-source">{{ card.source }}</span></span>
   </footer>
+  {% if picker or picking_detail %}
+    {% if card.pk in task_ids %}
+      <p>В составе работы</p>
+    {% else %}
+      <button class="button" type="submit" name="action" value="add:{{ card.pk }}">Добавить в работу</button>
+    {% endif %}
+  {% endif %}
 </article>

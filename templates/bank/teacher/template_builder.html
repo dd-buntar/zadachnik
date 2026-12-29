@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Конструктор работы — Задачник.{% endblock %}
+{% block extra_head %}
+  {% include "bank/display/assets.html" %}
+  <link rel="stylesheet" href="{% static 'bank/teacher-bank.css' %}">
+{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет учителя"><a href="{% url 'bank:template_list' %}">Шаблоны работ</a></nav>
+  <h1>{% if template_id %}Редактирование шаблона{% else %}Новый шаблон{% endif %}</h1>
+  <form method="post" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="task_ids" value="{{ task_ids|join:',' }}">
+    <input type="hidden" name="edit_token" value="{{ edit_token }}">
+    <input type="hidden" name="page" value="{{ page_number }}">
+    {% if errors %}
+      <ul class="errorlist" role="alert">{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% for field in form %}
+      <div class="field">
+        {{ field.label_tag }} {{ field }}
+        {% if show_field_errors %}{{ field.errors }}{% endif %}
+      </div>
+    {% endfor %}
+    <div class="bank-card-header">
+      <button class="button" type="submit" name="action" value="save">Сохранить шаблон</button>
+      {% if conflict_token %}
+        <input type="hidden" name="conflict_token" value="{{ conflict_token }}">
+        <a href="{% url 'bank:template_edit' template_id %}" target="_blank" rel="noopener">Открыть текущую версию в новой вкладке</a>
+        <button class="button button-secondary" type="submit" name="action" value="overwrite">Заменить текущую версию моими правками</button>
+      {% endif %}
+    </div>
+    <p>Заданий в работе: {{ task_ids|length }}.</p>
+    <p>Темы: {% for topic in topics %}{{ topic }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}.</p>
+    {% if not picker %}
+      {% for field in filters %}{{ field.as_hidden }}{% endfor %}
+    {% endif %}
+    {% if has_unavailable %}
+      <p>Некоторые задания в составе больше недоступны.</p>
+      <button class="button button-secondary" type="submit" name="action" value="remove_unavailable">Исключить недоступные задания</button>
+    {% endif %}
+    {% if picker or detail_card %}
+      <button class="button button-secondary" type="submit" name="action" value="compose">К составу работы</button>
+    {% endif %}
+    {% if picker %}
+      <h2>Подбор из банка</h2>
+      {% include "bank/teacher/_task_filters.html" %}
+      {% include "bank/teacher/_task_results.html" %}
+    {% elif detail_card %}
+      <button class="button button-secondary" type="submit" name="action" value="pick">К результатам подбора</button>
+      <h2>Просмотр задания</h2>
+      {% include "bank/teacher/_task_card.html" with card=detail_card in_list=True picking_detail=True task_ids=task_ids only %}
+    {% else %}
+      <h2>Состав работы</h2>
+      <button class="button button-secondary" type="submit" name="action" value="pick">Подобрать задания из банка</button>
+      <ol class="bank-list">
+        {% for card in composition %}
+          <li>
+            {% if card %}
+              {% include "bank/teacher/_task_card.html" with card=card position=forloop.counter in_list=True only %}
+            {% else %}
+              <p>Задание №{{ forloop.counter }} недоступно.</p>
+            {% endif %}
+            <div class="bank-card-footer">
+              <button class="button button-secondary" type="submit" name="action" value="up:{{ forloop.counter }}" aria-label="Поднять задание №{{ forloop.counter }} выше"{% if forloop.first %} disabled{% endif %}>Вверх</button>
+              <button class="button button-secondary" type="submit" name="action" value="down:{{ forloop.counter }}" aria-label="Опустить задание №{{ forloop.counter }} ниже"{% if forloop.last %} disabled{% endif %}>Вниз</button>
+              <button class="button button-secondary" type="submit" name="action" value="remove:{{ forloop.counter }}" aria-label="Исключить задание №{{ forloop.counter }}">Исключить</button>
+            </div>
+          </li>
+        {% empty %}
+          <li>В работе пока нет заданий.</li>
+        {% endfor %}
+      </ol>
+    {% endif %}
+  </form>
+{% endblock %}

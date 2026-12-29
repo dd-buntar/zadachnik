@@ -2,9 +2,9 @@ from collections.abc import Mapping
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 
-from .edit_state import require_task_edit_token
+from .edit_state import require_task_edit_token, require_template_edit_token, template_edit_token
 
 from accounts import AccessDenied, AccessReason, require_access_for_update
 
@@ -238,6 +238,18 @@ def _is_object_id(value):
 def create_template(*, actor, title, description, direction, kind, task_ids):
     """Создать личный шаблон и вернуть его ID; task_ids задаёт порядок."""
     context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    _validate_template(title, description, direction, kind, task_ids)
+    _lock_template_tasks(context.user, task_ids)
+    template = Template(
+        owner=context.user, title=title.strip(), description=description,
+        direction=direction, kind=kind,
+    )
+    template._insert()
+    _insert_template_items(template, task_ids)
+    return template.pk
+
+
+def _validate_template(title, description, direction, kind, task_ids):
     errors = {}
     if not isinstance(title, str) or not title.strip():
         errors["title"] = "Укажите название работы."
@@ -256,32 +268,45 @@ def create_template(*, actor, title, description, direction, kind, task_ids):
     if errors:
         raise ValidationError(errors)
 
+
+def _lock_template_tasks(teacher, task_ids):
     available = Task.objects.select_for_update().filter(
-        Q(owner__isnull=True) | Q(owner_id=context.user.pk), pk__in=task_ids,
+        Q(owner__isnull=True) | Q(owner_id=teacher.pk), pk__in=task_ids,
     )
     locked_ids = list(available.order_by("pk").values_list("pk", flat=True))
     if len(locked_ids) != len(task_ids):
         raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
 
-    template = Template(
-        owner=context.user, title=title.strip(), description=description,
-        direction=direction, kind=kind,
-    )
-    template._insert()
+
+def _insert_template_items(template, task_ids):
     for position, task_id in enumerate(task_ids, start=1):
         TemplateItem(template=template, task_id=task_id, position=position)._insert()
-    return template.pk
+
+
+_TEMPLATE_FIELDS = ("id", "title", "description", "direction", "kind")
+
+
+def _owned_template(teacher, template_id):
+    if not _is_object_id(template_id):
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    return Template.objects.filter(pk=template_id, owner_id=teacher.pk)
 
 
 @transaction.atomic
-def get_template(*, actor, template_id):
+def list_templates(*, actor):
+    """Вернуть только личные шаблоны учителя с количеством заданий."""
+    context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    return list(
+        Template.objects.filter(owner_id=context.user.pk)
+        .annotate(task_count=Count("items")).order_by("title", "pk")
+    )
+
+
+@transaction.atomic
+def get_template(*, actor, template_id, include_edit_token=False):
     """Вернуть реквизиты и упорядоченные ссылки на задания личного шаблона."""
     context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
-    if not _is_object_id(template_id):
-        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
-    template = Template.objects.filter(pk=template_id, owner_id=context.user.pk).values(
-        "id", "title", "description", "direction", "kind",
-    ).first()
+    template = _owned_template(context.user, template_id).values(*_TEMPLATE_FIELDS).first()
     if template is None:
         raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
 
@@ -295,4 +320,34 @@ def get_template(*, actor, template_id):
         topic_id = item.pop("task__topic_id")
         topic_name = item.pop("task__topic__name")
         topics[topic_id] = {"id": topic_id, "name": topic_name}
-    return {**template, "items": items, "topics": list(topics.values())}
+    result = {**template, "items": items, "topics": list(topics.values())}
+    if include_edit_token:
+        result["edit_token"] = template_edit_token(template, items)
+    return result
+
+
+@transaction.atomic
+def update_template(*, actor, template_id, title, description, direction, kind, task_ids, edit_token):
+    """Атомарно заменить реквизиты и состав, сохранив владельца и ID."""
+    context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    template = _owned_template(context.user, template_id).select_for_update().first()
+    if template is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    items = list(template.items.select_for_update().order_by("position"))
+    fields = {field: getattr(template, field) for field in _TEMPLATE_FIELDS}
+    require_template_edit_token(
+        fields, [{"position": item.position, "task_id": item.task_id} for item in items], edit_token,
+    )
+    _validate_template(title, description, direction, kind, task_ids)
+    _lock_template_tasks(context.user, task_ids)
+
+    template.title = title.strip()
+    template.description = description
+    template.direction = direction
+    template.kind = kind
+    template._save_details()
+    if [item.task_id for item in items] != list(task_ids):
+        for item in items:
+            item._unlink()
+        _insert_template_items(template, task_ids)
+    return template.pk

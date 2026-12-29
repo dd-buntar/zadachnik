@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Мои ученики — Задачник.{% endblock %}
 {% block content %}
-  <nav aria-label="Кабинет учителя"><a href="{% url 'bank:task_list' %}">Банк заданий</a></nav>
+  <nav aria-label="Кабинет учителя">
+    <a href="{% url 'bank:task_list' %}">Банк заданий</a>
+    <span aria-hidden="true"> · </span>
+    <a href="{% url 'bank:template_list' %}">Шаблоны работ</a>
+  </nav>
   <div class="page-heading">
     <h1>Мои ученики</h1>
     <a class="button" href="{% url 'accounts:student_create' %}">Добавить ученика</a>

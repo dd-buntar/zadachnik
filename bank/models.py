@@ -272,6 +272,9 @@ class Template(models.Model):
     def _insert(self):
         super().save(force_insert=True)
 
+    def _save_details(self):
+        super().save(update_fields=["title", "description", "direction", "kind"])
+
 
 class TemplateItem(models.Model):
     template = models.ForeignKey(
@@ -295,3 +298,6 @@ class TemplateItem(models.Model):
 
     def _insert(self):
         super().save(force_insert=True)
+
+    def _unlink(self):
+        super().delete()
