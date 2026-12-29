@@ -1,0 +1,35 @@
+.issued-work {
+  max-width: none;
+  margin: 0 0 1rem;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.issued-work h2,
+.issued-work p {
+  margin: 0 0 0.4rem;
+}
+
+.issued-work summary {
+  width: fit-content;
+  padding: 0.5rem 0;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.deadline-form {
+  max-width: 22rem;
+  margin-top: 0.5rem;
+}
+
+.deadline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (max-width: 400px) {
+  .deadline-actions {
+    flex-direction: column;
+  }
+}

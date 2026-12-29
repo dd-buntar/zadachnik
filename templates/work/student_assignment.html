@@ -9,7 +9,7 @@
 {% block content %}
   <nav aria-label="Кабинет ученика"><a href="{% url 'work:student_assignment_list' %}">Мои работы</a></nav>
   <h1>{{ assignment.title }}</h1>
-  <p>{{ assignment.status_label }}{% if assignment.due_on %} · Срок: {{ assignment.due_on|date:"d.m.Y" }}{% endif %}</p>
+  <p>{{ assignment.status_label }} · {% include "work/_deadline.html" with due_on=assignment.due_on overdue=assignment.overdue only %}</p>
   {% if assignment.blocked %}
     <p class="card">{{ assignment.blocked }}</p>
   {% elif error %}

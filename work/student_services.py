@@ -11,6 +11,7 @@ from bank import normalize_numeric_key
 from bank.models import Task
 
 from .models import Answer, Assignment, Attempt, Item, Operation, Stage
+from .services import is_overdue, moscow_today
 
 
 def _invalid_answer():
@@ -182,7 +183,7 @@ def _student_works(actor):
     return Assignment.objects.filter(student=student)
 
 
-def _work_summary(assignment, stage, items):
+def _work_summary(assignment, stage, items, *, today=None):
     unsupported = items.exclude(kind__in=NORMALIZE_ANSWER).exists()
     due_on = None
     if stage is not None:
@@ -194,6 +195,7 @@ def _work_summary(assignment, stage, items):
         "status": assignment.status,
         "status_label": assignment.get_status_display(),
         "due_on": due_on,
+        "overdue": is_overdue(due_on, today=today),
         "progress": _progress(assignment, stage) if stage else None,
         "blocked": UNSUPPORTED_MESSAGE if unsupported else "",
         "can_solve": not unsupported and stage is not None and assignment.status in EDITABLE_STATUSES,
@@ -201,8 +203,11 @@ def _work_summary(assignment, stage, items):
 
 
 def list_student_assignments(*, actor):
+    today = moscow_today()
     return [
-        _work_summary(assignment, assignment.stage_set.order_by("-number").first(), assignment.item_set.all())
+        _work_summary(
+            assignment, assignment.stage_set.order_by("-number").first(), assignment.item_set.all(), today=today,
+        )
         for assignment in _student_works(actor).order_by("-issued_at", "-pk")
     ]
 

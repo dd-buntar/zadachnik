@@ -25,34 +25,116 @@ from .models import Answer, Assignment, Deadline, Item, ItemAsset, Operation, St
 MOSCOW = ZoneInfo("Europe/Moscow")
 
 
+def moscow_today():
+    return timezone.now().astimezone(MOSCOW).date()
+
+
+def is_overdue(due_on, *, submitted_at=None, today=None):
+    """Compare Moscow calendar dates; the entire due date is on time."""
+    if due_on is None:
+        return False
+    if submitted_at is not None:
+        return submitted_at.astimezone(MOSCOW).date() > due_on
+    return (today if today is not None else moscow_today()) > due_on
+
+
 @transaction.atomic
 def list_teacher_assignments(*, actor):
     """Return only the fields displayed in the teacher's assignment list."""
     teacher = require_access_for_update(actor, AccessAction.MANAGE_STUDENTS).user
+    today = moscow_today()
     latest_deadline = Deadline.objects.filter(stage_id=OuterRef("pk")).order_by("-revision")
     current_stage = (
         Stage.objects.filter(assignment_id=OuterRef("pk")).order_by("-number")
-        .annotate(due_on=Subquery(latest_deadline.values("due_on")[:1]))
+        .annotate(
+            due_on=Subquery(latest_deadline.values("due_on")[:1]),
+            revision=Subquery(latest_deadline.values("revision")[:1]),
+        )
     )
     rows = (
         Assignment.objects.filter(student__teacher_id=teacher.pk)
-        .annotate(due_on=Subquery(current_stage.values("due_on")[:1]))
+        .annotate(
+            due_on=Subquery(current_stage.values("due_on")[:1]),
+            stage_number=Subquery(current_stage.values("number")[:1]),
+            revision=Subquery(current_stage.values("revision")[:1]),
+        )
         .order_by("-issued_at", "-pk")
-        .values_list("header__title", "student__user__first_name", "student__initial",
-                     "student__grade", "issued_at", "due_on", "status")
+        .values_list("pk", "header__title", "student__user__first_name", "student__initial",
+                     "student__grade", "issued_at", "due_on", "status", "stage_number", "revision")
     )
     return [
         {
+            "id": assignment_id,
             "title": title,
             "first_name": first_name,
             "initial": initial,
             "grade": grade,
             "issued_on": issued_at.astimezone(MOSCOW).date(),
             "due_on": due_on,
+            "overdue": is_overdue(due_on, today=today),
             "status": Assignment.Status(status).label,
+            "stage_number": stage_number,
+            "revision": revision or 0,
         }
-        for title, first_name, initial, grade, issued_at, due_on, status in rows
+        for assignment_id, title, first_name, initial, grade, issued_at, due_on, status, stage_number, revision in rows
     ]
+
+
+@transaction.atomic
+def change_deadline(*, actor, assignment_id, stage_number, expected_revision, due_on, request_id):
+    action = AccessAction.MANAGE_STUDENTS
+    teacher = require_access_for_update(actor, action).user
+    if type(assignment_id) is not int or not 0 < assignment_id <= 2**63 - 1:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    if (
+        type(stage_number) is not int or not 1 <= stage_number <= 2**31 - 1
+        or type(expected_revision) is not int or not 0 <= expected_revision <= 2**31 - 1
+        or not isinstance(request_id, UUID)
+    ):
+        raise ValidationError("Недействительные данные формы. Откройте её заново.")
+    if due_on is not None and type(due_on) is not date:
+        raise ValidationError({"due_on": "Укажите дату или снимите срок."})
+
+    assignments = Assignment.objects.filter(pk=assignment_id, student__teacher_id=teacher.pk)
+    student_id = assignments.values_list("student_id", flat=True).first()
+    if student_id is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    require_locked_access(teacher, action, student=student_id)
+
+    payload = [assignment_id, stage_number, expected_revision, due_on.isoformat() if due_on else None]
+    payload_hash = sha256(json.dumps(payload).encode("utf-8")).hexdigest()
+    operation, created = Operation.objects.select_for_update().get_or_create(
+        actor=teacher, kind=Operation.Kind.CHANGE_DEADLINE, request_id=request_id,
+        defaults={"payload_hash": payload_hash},
+    )
+    if operation.payload_hash != payload_hash:
+        raise ValidationError("Этот запрос уже обработан с другими данными.", code="request_conflict")
+    if not created:
+        return operation.result
+
+    assignment = Assignment.objects.select_for_update().filter(pk=assignment_id, student_id=student_id).first()
+    if assignment is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    stage = Stage.objects.select_for_update().filter(assignment=assignment).order_by("-number").first()
+    if stage is None or stage.number != stage_number:
+        raise ValidationError("Текущий этап работы изменился.", code="deadline_conflict")
+    latest = stage.deadline_set.order_by("-revision").first()
+    revision = latest.revision if latest else 0
+    if expected_revision != revision:
+        raise ValidationError("Срок уже изменён. Проверьте актуальную дату.", code="deadline_conflict")
+
+    changed_at = timezone.now()
+    if due_on is not None and due_on < changed_at.astimezone(MOSCOW).date():
+        raise ValidationError({"due_on": "Срок не может быть раньше сегодняшней даты по Москве."})
+    changed = due_on != (latest.due_on if latest else None)
+    if changed:
+        revision += 1
+        Deadline.objects.create(
+            stage=stage, revision=revision, due_on=due_on, changed_at=changed_at, actor=teacher,
+        )
+    operation.result = {"stage_id": stage.pk, "revision": revision, "changed": changed}
+    operation.save(update_fields=["result"])
+    return operation.result
 
 
 def preview_issue(*, actor, template_id):

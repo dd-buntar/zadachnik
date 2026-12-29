@@ -51,3 +51,23 @@ class IssueForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.fields["student_ids"].choices = list(students.items())
         self.fields["due_on"].widget.attrs["min"] = timezone.now().astimezone(MOSCOW).date().isoformat()
+
+
+class DeadlineForm(forms.Form):
+    due_on = forms.DateField(
+        label="Дата окончания",
+        required=False,
+        input_formats=["%Y-%m-%d"],
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+        help_text="Дата включает весь день по Москве. Пустое поле снимает срок.",
+    )
+    stage_number = forms.IntegerField(min_value=1, max_value=2**31 - 1, widget=forms.HiddenInput)
+    expected_revision = forms.IntegerField(min_value=0, max_value=2**31 - 1, widget=forms.HiddenInput)
+    request_id = forms.UUIDField(widget=forms.HiddenInput)
+
+    def __init__(self, data=None, **kwargs):
+        if data is not None and data.get("remove") == "1":
+            data = data.copy()
+            data["due_on"] = ""
+        super().__init__(data, **kwargs)
+        self.fields["due_on"].widget.attrs["min"] = timezone.now().astimezone(MOSCOW).date().isoformat()

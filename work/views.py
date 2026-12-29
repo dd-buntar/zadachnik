@@ -4,6 +4,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_http_methods
@@ -13,7 +14,8 @@ from accounts.services import list_teacher_students
 from accounts.views import require_http_access
 
 from . import issue, list_teacher_assignments, preview_issue
-from .forms import IssueForm
+from .forms import DeadlineForm, IssueForm
+from .services import change_deadline
 
 
 DIRECTIONS = {"oge": "ОГЭ", "ege": "ЕГЭ"}
@@ -31,11 +33,57 @@ def teacher_assignment_list(request):
     access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS)
     if denied is not None:
         return denied
+    return _render_assignment_list(request, access.user)
+
+
+def _render_assignment_list(request, teacher, *, assignment_id=None, form=None, status=200):
     try:
-        assignments = list_teacher_assignments(actor=access.user)
+        assignments = list_teacher_assignments(actor=teacher)
     except AccessDenied:
         raise PermissionDenied("Доступ запрещён.") from None
-    return render(request, "work/teacher_assignment_list.html", {"assignments": assignments})
+    if assignment_id is not None and not any(row["id"] == assignment_id for row in assignments):
+        raise Http404("Работа не найдена.")
+    for row in assignments:
+        if row["id"] == assignment_id:
+            row["deadline_form"] = form
+            row["deadline_conflict"] = status == 409
+        elif row["stage_number"] is not None:
+            row["deadline_form"] = DeadlineForm(auto_id=f"deadline-{row['id']}-%s", initial={
+                "due_on": row["due_on"], "stage_number": row["stage_number"],
+                "expected_revision": row["revision"], "request_id": uuid4(),
+            })
+    return render(request, "work/teacher_assignment_list.html", {"assignments": assignments}, status=status)
+
+
+@never_cache
+@require_http_methods(["POST"])
+@csrf_protect
+def teacher_change_deadline(request, assignment_id):
+    access, denied = require_http_access(request, AccessAction.MANAGE_STUDENTS)
+    if denied is not None:
+        return denied
+    form = DeadlineForm(request.POST, auto_id=f"deadline-{assignment_id}-%s")
+    status = 400
+    if form.is_valid():
+        try:
+            result = change_deadline(actor=access.user, assignment_id=assignment_id, **form.cleaned_data)
+        except AccessDenied as exc:
+            if exc.reason is AccessReason.OBJECT_NOT_FOUND:
+                raise Http404("Работа не найдена.") from None
+            raise PermissionDenied("Доступ запрещён.") from None
+        except ValidationError as exc:
+            if getattr(exc, "code", None) in {"deadline_conflict", "request_conflict"}:
+                status = 409
+            if hasattr(exc, "error_dict"):
+                form.add_error("due_on", exc.error_dict["due_on"])
+            else:
+                form.add_error(None, exc)
+        else:
+            messages.success(request, "Срок обновлён." if result["changed"] else "Срок не изменился.")
+            return redirect(f"{reverse('work:teacher_assignment_list')}#assignment-{assignment_id}")
+    return _render_assignment_list(
+        request, access.user, assignment_id=assignment_id, form=form, status=status,
+    )
 
 
 @never_cache

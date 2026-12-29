@@ -1,5 +1,7 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Выданные работы — Задачник.{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'work/deadlines.css' %}">{% endblock %}
 {% block content %}
   <nav aria-label="Кабинет учителя">
     <a href="{% url 'accounts:student_list' %}">Мои ученики</a>
@@ -7,25 +9,48 @@
     <a href="{% url 'bank:template_list' %}">Шаблоны работ</a>
   </nav>
   <h1>Выданные работы</h1>
-  {% if assignments %}
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Название</th><th>Ученик</th><th>Класс</th><th>Дата выдачи</th><th>Срок</th><th>Статус</th></tr></thead>
-        <tbody>
-          {% for assignment in assignments %}
-            <tr>
-              <td>{{ assignment.title }}</td>
-              <td>{{ assignment.first_name }} {{ assignment.initial }}.</td>
-              <td>{{ assignment.grade }}</td>
-              <td>{{ assignment.issued_on|date:"d.m.Y" }}</td>
-              <td>{% if assignment.due_on %}{{ assignment.due_on|date:"d.m.Y" }}{% else %}Без срока{% endif %}</td>
-              <td>{{ assignment.status }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
+  {% for assignment in assignments %}
+    <article class="card issued-work" id="assignment-{{ assignment.id }}">
+      <h2>{{ assignment.title }}</h2>
+      <p>{{ assignment.first_name }} {{ assignment.initial }}. · {{ assignment.grade }} класс</p>
+      <p>{{ assignment.status }} · Дата выдачи: {{ assignment.issued_on|date:"d.m.Y" }}</p>
+      <p>{% include "work/_deadline.html" with due_on=assignment.due_on overdue=assignment.overdue only %}</p>
+      {% if assignment.deadline_form %}
+        {% with form=assignment.deadline_form %}
+          <details{% if form.is_bound %} open{% endif %}>
+            <summary>{% if assignment.due_on %}Изменить срок{% else %}Установить срок{% endif %}</summary>
+            {% if assignment.deadline_conflict %}
+              <div class="errors" role="alert">{{ form.non_field_errors }}</div>
+              <a href="{% url 'work:teacher_assignment_list' %}#assignment-{{ assignment.id }}">Получить актуальные данные</a>
+            {% else %}
+              <form class="deadline-form" method="post" action="{% url 'work:teacher_change_deadline' assignment.id %}#assignment-{{ assignment.id }}">
+                {% csrf_token %}
+                {% for hidden in form.hidden_fields %}{{ hidden }}{% endfor %}
+                {% if form.errors %}
+                  <div class="errors" role="alert">
+                    {{ form.non_field_errors }}
+                    {% for hidden in form.hidden_fields %}{{ hidden.errors }}{% endfor %}
+                    {{ form.due_on.errors }}
+                    <a href="{% url 'work:teacher_assignment_list' %}#assignment-{{ assignment.id }}">Открыть форму заново</a>
+                  </div>
+                {% endif %}
+                <div class="field">
+                  {{ form.due_on.label_tag }}{{ form.due_on }}
+                  <small class="muted" id="{{ form.due_on.auto_id }}_helptext">{{ form.due_on.help_text }}</small>
+                </div>
+                <div class="deadline-actions">
+                  <button class="button" type="submit">Сохранить</button>
+                  {% if assignment.due_on %}
+                    <button class="button button-secondary" type="submit" name="remove" value="1" formnovalidate>Снять срок</button>
+                  {% endif %}
+                </div>
+              </form>
+            {% endif %}
+          </details>
+        {% endwith %}
+      {% endif %}
+    </article>
+  {% empty %}
     <p>Вы пока не выдали ни одной работы.</p>
-  {% endif %}
+  {% endfor %}
 {% endblock %}

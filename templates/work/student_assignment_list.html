@@ -8,7 +8,7 @@
   {% for work in assignments %}
     <article class="card student-work">
       <h2>{{ work.title }}</h2>
-      <p>{{ work.status_label }}{% if work.due_on %} · Срок: {{ work.due_on|date:"d.m.Y" }}{% endif %}</p>
+      <p>{{ work.status_label }} · {% include "work/_deadline.html" with due_on=work.due_on overdue=work.overdue only %}</p>
       {% if work.progress %}
         <p>Завершено: {{ work.progress.completed }} из {{ work.progress.total }} · Верно: {{ work.progress.correct }}</p>
       {% endif %}
