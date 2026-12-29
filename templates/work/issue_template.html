@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Выдать работу — Задачник.{% endblock %}
+{% block extra_head %}
+  <link rel="stylesheet" href="{% static 'work/issue.css' %}">
+  <script src="{% static 'work/issue.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет учителя">
+    <a href="{% url 'bank:template_list' %}">Шаблоны работ</a> ·
+    <a href="{% url 'accounts:student_list' %}">Мои ученики</a>
+  </nav>
+  <h1>Выдать работу</h1>
+  <section class="card issue-card">
+    {% if preview %}
+      <h2>{{ preview.template.title }}</h2>
+      <p>{{ direction }}{% if kind %} · {{ kind }}{% endif %} · Заданий: {{ preview.template.task_count }}</p>
+      {% if preview.template.description %}<p>{{ preview.template.description|linebreaksbr }}</p>{% endif %}
+    {% else %}
+      <p class="notice" role="alert">Предпросмотр недоступен. Проверьте сохранённый шаблон.</p>
+    {% endif %}
+    {% if version_conflict %}
+      <p class="notice" role="alert">Работа изменилась. Проверьте обновлённый состав и подтвердите выдачу заново.</p>
+    {% endif %}
+    {% if preview or not request_conflict %}
+      <p><a href="{% url 'bank:template_edit' template_id %}" target="_blank" rel="noopener">
+        Посмотреть сохранённый состав (в новой вкладке)
+      </a></p>
+    {% endif %}
+    {% if form.non_field_errors %}<div class="errors">{{ form.non_field_errors }}</div>{% endif %}
+    {% if not recipients %}
+      <p>У вас пока нет учеников. <a href="{% url 'accounts:student_create' %}">Добавить ученика</a></p>
+    {% else %}
+      <form method="post" novalidate id="issue-form">
+        {% csrf_token %}
+        {{ form.request_id }}
+        {% if preview %}<input type="hidden" name="expected_version" value="{{ preview.version }}">{% endif %}
+        {% for error in form.request_id.errors %}<p class="error">{{ error }}</p>{% endfor %}
+        {% for error in form.expected_version.errors %}<p class="error">{{ error }}</p>{% endfor %}
+        <fieldset class="issue-recipients">
+          <legend>Ученики</legend>
+          <p>Выбрано: <output id="selected-count" aria-live="polite">{{ selected_count }}</output></p>
+          {% for error in form.student_ids.errors %}<p class="error">{{ error }}</p>{% endfor %}
+          {% for recipient in recipients %}
+            <label>
+              <input type="checkbox" name="student_ids" value="{{ recipient.id }}"{% if recipient.selected %} checked{% endif %}>
+              {{ recipient.name }} ({{ recipient.direction }})
+              {% if recipient.mismatch %}<span class="issue-mismatch">Направление отличается от направления работы.</span>{% endif %}
+            </label>
+          {% endfor %}
+        </fieldset>
+        {% for field in form.visible_fields %}
+          {% if field.name != 'student_ids' %}
+            <div class="field">
+              {{ field.label_tag }} {{ field }}
+              {% if field.help_text %}<div class="muted" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}
+              {% for error in field.errors %}<div class="error">{{ error }}</div>{% endfor %}
+            </div>
+          {% endif %}
+        {% endfor %}
+        {% if preview %}
+          <section aria-live="polite" aria-labelledby="issue-modes">
+            <h3 id="issue-modes">Проверка и баллы</h3>
+            <div data-photo-mode="required">
+              <p><strong>Обязательные фото:</strong> проверяет учитель.</p>
+              <p>Максимум баллов: <strong>{{ preview.modes.required.max_points }}</strong>.</p>
+            </div>
+            <div data-photo-mode="optional">
+              <p><strong>Фото по желанию:</strong> без фото — проверка по ключам, с фото — подтверждает учитель.</p>
+              {% if preview.modes.optional.show_percentage %}
+                <p>Максимум баллов: <strong>{{ preview.modes.optional.max_points }}</strong>.</p>
+              {% else %}
+                <p><strong>{{ preview.modes.optional.label }}</strong> — без процента.</p>
+              {% endif %}
+            </div>
+          </section>
+          {% if not request_conflict and not form.request_id.errors %}
+            <button type="submit" class="button">{% if version_conflict %}Подтвердить выдачу{% else %}Выдать{% endif %}</button>
+          {% endif %}
+        {% endif %}
+        {% if request_conflict and preview or form.request_id.errors %}
+          <a href="{% url 'work:issue_template' template_id %}">Открыть новую форму выдачи</a>
+        {% endif %}
+      </form>
+    {% endif %}
+  </section>
+{% endblock %}

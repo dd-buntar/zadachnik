@@ -17,7 +17,10 @@
               <td>{{ template.get_direction_display }}</td>
               <td>{{ template.get_kind_display }}</td>
               <td>{{ template.task_count }}</td>
-              <td><a href="{% url 'bank:template_edit' template.pk %}" aria-label="Открыть шаблон «{{ template.title }}»">Открыть</a></td>
+              <td>
+                <a href="{% url 'bank:template_edit' template.pk %}" aria-label="Открыть шаблон «{{ template.title }}»">Открыть</a> ·
+                <a href="{% url 'work:issue_template' template.pk %}" aria-label="Выдать шаблон «{{ template.title }}»">Выдать</a>
+              </td>
             </tr>
           {% endfor %}
         </tbody>
