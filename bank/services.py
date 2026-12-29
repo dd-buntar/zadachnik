@@ -4,7 +4,9 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Count, Q
 
-from .edit_state import require_task_edit_token, require_template_edit_token, template_edit_token
+from .edit_state import (
+    issue_version, require_task_edit_token, require_template_edit_token, template_edit_token,
+)
 
 from accounts import AccessDenied, AccessReason, require_access_for_update
 
@@ -329,11 +331,43 @@ def get_template(*, actor, template_id, include_edit_token=False):
     return result
 
 
+@transaction.atomic
+def get_issue_preview(*, actor, template_id):
+    """Project a consistent bank state onto the fields needed for the preview."""
+    snapshot = _locked_issue_snapshot(actor, template_id)
+    header = snapshot["header"]
+    items = snapshot["items"]
+    return {
+        "template": {
+            "id": snapshot["template_id"],
+            "title": header["title"],
+            "description": header["description"],
+            "direction": header["direction"],
+            "kind": header["kind"],
+            "task_count": len(items),
+        },
+        "version": issue_version(actor.pk, snapshot),
+        "items": [
+            {
+                "max_points": item["max_points"],
+                "proof_without_final_answer": (
+                    item["kind"] == Task.Kind.EXTENDED
+                    and item["snapshot"]["content"]["has_final_answer"] is False
+                ),
+            }
+            for item in items
+        ],
+    }
+
+
 def get_issue_snapshot(*, actor, template_id):
     """Prepare a server-only snapshot; persist it before the caller's transaction ends."""
     if not connection.in_atomic_block:
         raise RuntimeError("Для снимка выдачи требуется внешняя транзакция.")
+    return _locked_issue_snapshot(actor, template_id)
 
+
+def _locked_issue_snapshot(actor, template_id):
     context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
     template = _owned_template(context.user, template_id).select_for_update().first()
     if template is None:

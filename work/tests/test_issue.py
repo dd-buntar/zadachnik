@@ -1,3 +1,4 @@
+from base64 import urlsafe_b64decode
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from queue import Queue
@@ -16,11 +17,11 @@ from bank import create_task, get_issue_snapshot, update_task
 from bank.asset_files import open_asset, reconcile_files
 from bank.models import TaskAsset, Topic
 from bank.services import create_template, get_template, update_template
-from bank.tests.card_examples import NUMBER_CARD, PROOF_CARD, card_copy
+from bank.tests.card_examples import EXTENDED_CARD, NUMBER_CARD, PROOF_CARD, card_copy
 from bank.tests.helpers import TemporaryStorageMixin
 from bank.tests.test_images import make_image, uploaded
 from bank.validators import validate_task_definition
-from work import issue
+from work import issue, preview_issue
 from work.models import Answer, Assignment, Deadline, Item, ItemAsset, Operation, Stage
 
 
@@ -75,6 +76,127 @@ class IssueTests(TemporaryStorageMixin, TransactionTestCase):
     def assert_no_issuance(self):
         for model in (Operation, Assignment, Item, ItemAsset, Stage, Deadline, Answer):
             self.assertFalse(model.objects.exists(), model.__name__)
+
+    def preview(self, template_id=None):
+        return preview_issue(actor=self.teacher, template_id=template_id or self.template_id)
+
+    def assert_version_conflict(self, version, **overrides):
+        with self.assertRaises(ValidationError) as conflict:
+            self.issue(expected_version=version, **overrides)
+        self.assertEqual(conflict.exception.code, "issue_version_conflict")
+        self.assert_no_issuance()
+
+    def replace_template_tasks(self, *tasks):
+        template = get_template(actor=self.teacher, template_id=self.template_id, include_edit_token=True)
+        update_template(
+            actor=self.teacher, template_id=self.template_id,
+            title=template["title"], description=template["description"],
+            direction=template["direction"], kind=template["kind"],
+            task_ids=[task.pk for task in tasks], edit_token=template["edit_token"],
+        )
+
+    def test_preview_maxima_and_photo_routes_leave_item_points_intact(self):
+        tests = [self.task, self.make_task(NUMBER_CARD), self.make_task(NUMBER_CARD)]
+        template_id = self.make_template(*tests, self.proof)
+        preview = self.preview(template_id)
+        self.assertEqual(preview["modes"], {
+            "required": {
+                "with_photos": "teacher_review", "without_photos": "photos_required",
+                "max_points": 5, "show_percentage": True,
+            },
+            "optional": {
+                "with_photos": "teacher_confirmation", "without_photos": "answer_keys",
+                "max_points": 3, "show_percentage": True, "label": None,
+            },
+        })
+
+        proof_only = self.preview(self.make_template(self.proof))["modes"]
+        self.assertEqual(proof_only["required"]["max_points"], 2)
+        self.assertEqual(proof_only["optional"]["max_points"], 0)
+        self.assertFalse(proof_only["optional"]["show_percentage"])
+        self.assertEqual(proof_only["optional"]["label"], "Тренировка")
+
+        extended = self.make_task(EXTENDED_CARD, max_points=2)
+        combined = self.preview(self.make_template(extended, self.proof))["modes"]
+        self.assertEqual(combined["required"]["max_points"], 4)
+        self.assertEqual(combined["optional"]["max_points"], 2)
+        self.assert_no_issuance()
+
+        result = self.issue(
+            template_id=template_id, student_ids=[self.first.pk], expected_version=preview["version"],
+        )
+        points = (
+            Item.objects.filter(assignment_id=result["assignment_ids"][0])
+            .order_by("position").values_list("max_points", flat=True)
+        )
+        self.assertEqual(list(points), [1, 1, 1, 2])
+
+    def test_preview_discloses_only_summary_modes_and_opaque_version(self):
+        preview = self.preview()
+        self.assertEqual(set(preview), {"template", "version", "modes"})
+        self.assertEqual(preview["template"], {
+            "id": self.template_id, "title": "Шаблон", "description": "Описание",
+            "direction": "oge", "kind": "mixed", "task_count": 2,
+        })
+        self.assertRegex(preview["version"], r"\A[A-Za-z0-9_-]{43}\Z")
+        self.assertEqual(len(urlsafe_b64decode(preview["version"] + "=")), 32)
+        self.assertEqual(preview["version"], self.preview()["version"])
+        self.assert_no_issuance()
+
+    def test_preview_checks_current_access_and_template_ownership(self):
+        with self.assertRaises(AccessDenied) as foreign:
+            preview_issue(actor=self.other_teacher, template_id=self.template_id)
+        self.assertEqual(foreign.exception.reason, AccessReason.OBJECT_NOT_FOUND)
+
+        version = self.preview()["version"]
+        User.objects.filter(pk=self.teacher.pk).update(is_active=False)
+        with self.assertRaises(AccessDenied) as revoked:
+            self.preview()
+        self.assertEqual(revoked.exception.reason, AccessReason.ACCOUNT_INACTIVE)
+        with self.assertRaises(AccessDenied) as revoked:
+            self.issue(expected_version=version)
+        self.assertEqual(revoked.exception.reason, AccessReason.ACCOUNT_INACTIVE)
+        self.assert_no_issuance()
+
+    def test_confirmation_rejects_reordering_and_equal_replacement(self):
+        original = self.preview()
+        self.replace_template_tasks(self.task, self.proof)
+        self.assert_version_conflict(original["version"])
+
+        reordered = self.preview()
+        substitute = self.make_task(PROOF_CARD, grade=11, max_points=2)
+        self.replace_template_tasks(self.task, substitute)
+        self.assert_version_conflict(reordered["version"])
+
+        refreshed = self.preview()
+        self.assertEqual(refreshed["modes"], original["modes"])
+        self.assertEqual(len(self.issue(expected_version=refreshed["version"])["assignment_ids"]), 2)
+        self.assertEqual(Operation.objects.get().request_id, self.request_id)
+
+    def test_confirmation_rejects_key_only_and_figure_only_changes(self):
+        original = self.preview()
+        updated_card = card_copy(self.card)
+        updated_card["key"] = "2"
+        task_fields = {
+            "actor": self.teacher, "task_id": self.task.pk, "topic": self.topic, "grade": 9,
+            "source": "Источник", "difficulty": 2, "max_points": 1, **updated_card,
+        }
+        figure = TaskAsset.objects.get(task=self.task, slot="figure").asset
+        update_task(**task_fields, assets={"figure": figure})
+        self.assert_version_conflict(original["version"])
+
+        after_key = self.preview()
+        update_task(**task_fields, images={"figure": uploaded(make_image(size=(30, 12)))})
+        self.assert_version_conflict(after_key["version"])
+        self.assertEqual(self.preview()["modes"], original["modes"])
+
+    def test_confirmation_rejects_wrong_template_and_invalid_versions(self):
+        other_id = self.make_template(self.proof, self.task)
+        version = self.preview()["version"]
+        self.assert_version_conflict(version, template_id=other_id)
+        for invalid in ("", None, "испорчено", version[:-1], ["invalid"]):
+            with self.subTest(invalid=invalid):
+                self.assert_version_conflict(invalid)
 
     def test_multiple_independent_assignments_with_the_same_mixed_snapshot(self):
         due_on = date(2027, 1, 2)
@@ -254,6 +376,7 @@ class IssueTests(TemporaryStorageMixin, TransactionTestCase):
 
     def run_concurrent_identical_requests(self, *, rollback_first):
         worker_pid = Queue()
+        version = self.preview()["version"]
 
         def second_request():
             try:
@@ -262,13 +385,13 @@ class IssueTests(TemporaryStorageMixin, TransactionTestCase):
                     cursor.execute("SET LOCAL statement_timeout = '15s'")
                     cursor.execute("SELECT pg_backend_pid()")
                     worker_pid.put(cursor.fetchone()[0])
-                    return self.issue()
+                    return self.issue(expected_version=version)
             finally:
                 connection.close()
 
         with ThreadPoolExecutor(max_workers=1) as executor:
             with transaction.atomic(), connection.cursor() as cursor:
-                first = self.issue()
+                first = self.issue(expected_version=version)
                 future = executor.submit(second_request)
                 pid = worker_pid.get(timeout=5)
                 deadline = monotonic() + 5
@@ -315,7 +438,8 @@ class IssueTests(TemporaryStorageMixin, TransactionTestCase):
         self.assertFalse(Assignment.objects.filter(pk__in=first["assignment_ids"]).exists())
 
     def test_old_assignment_and_replay_survive_bank_and_template_edits(self):
-        first = self.issue(student_ids=[self.first.pk])
+        version = self.preview()["version"]
+        first = self.issue(student_ids=[self.first.pk], expected_version=version)
         first_id = first["assignment_ids"][0]
         original_item = Item.objects.get(assignment_id=first_id, task=self.task)
         original_asset = original_item.itemasset_set.get(slot="figure").asset
@@ -349,7 +473,7 @@ class IssueTests(TemporaryStorageMixin, TransactionTestCase):
         with open_asset(original_item.itemasset_set.get(slot="figure").asset) as file:
             self.assertEqual(file.read(), self.figure)
         with patch("work.services.get_issue_snapshot") as snapshot:
-            self.assertEqual(self.issue(student_ids=[self.first.pk]), first)
+            self.assertEqual(self.issue(student_ids=[self.first.pk], expected_version=version), first)
         snapshot.assert_not_called()
 
         new = self.issue(student_ids=[self.first.pk], request_id=uuid4())

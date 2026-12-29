@@ -25,5 +25,17 @@ def get_issue_snapshot(*, actor, template_id):
     return snapshot(actor=actor, template_id=template_id)
 
 
+def get_issue_preview(*, actor, template_id):
+    from .services import get_issue_preview as preview
+
+    return preview(actor=actor, template_id=template_id)
+
+
+def require_issue_version(*, actor_id, snapshot, expected_version):
+    from .edit_state import require_issue_version as require_version
+
+    return require_version(actor_id=actor_id, snapshot=snapshot, expected_version=expected_version)
+
+
 # Preserve the existing wildcard exports for write operations.
 __all__ = ["create_task", "update_task", "delete_task"]

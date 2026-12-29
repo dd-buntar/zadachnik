@@ -1,6 +1,8 @@
 import json
 from hashlib import sha256
+from hmac import compare_digest
 
+from django.core.exceptions import ValidationError
 from django.core.signing import BadSignature, Signer
 
 
@@ -50,3 +52,23 @@ def require_template_edit_token(fields, items, token):
         raise TemplateEditConflict from None
     if original != _state_digest([fields, items]):
         raise TemplateEditConflict
+
+
+def issue_version(actor_id, snapshot):
+    state = json.dumps([actor_id, snapshot], sort_keys=True, separators=(",", ":"))
+    # Return only the keyed digest: signing the state would expose its contents.
+    return Signer(salt="bank.issue-version.v1").signature(state)
+
+
+def require_issue_version(*, actor_id, snapshot, expected_version):
+    if (
+        isinstance(expected_version, str)
+        and expected_version.isascii()
+        and compare_digest(expected_version, issue_version(actor_id, snapshot))
+    ):
+        return
+    raise ValidationError(
+        "Версия работы изменилась или недействительна. "
+        "Обновите предпросмотр и подтвердите выдачу снова.",
+        code="issue_version_conflict",
+    )

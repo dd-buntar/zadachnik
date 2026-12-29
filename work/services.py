@@ -15,15 +15,47 @@ from accounts.access import (
     require_access_for_update,
     require_locked_access,
 )
-from bank import get_issue_snapshot
+from bank import get_issue_preview, get_issue_snapshot, require_issue_version
+from reviews.services import maximum_points
 
+from . import _VERSION_NOT_PROVIDED
 from .models import Answer, Assignment, Deadline, Item, ItemAsset, Operation, Stage
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 
 
+def preview_issue(*, actor, template_id):
+    """Return only the public template summary, version and both photo modes."""
+    preview = get_issue_preview(actor=actor, template_id=template_id)
+    items = preview["items"]
+    required_max = maximum_points(items, pages_required=True)
+    optional_max = maximum_points(items, pages_required=False)
+    return {
+        "template": preview["template"],
+        "version": preview["version"],
+        "modes": {
+            "required": {
+                "with_photos": "teacher_review",
+                "without_photos": "photos_required",
+                "max_points": required_max,
+                "show_percentage": True,
+            },
+            "optional": {
+                "with_photos": "teacher_confirmation",
+                "without_photos": "answer_keys",
+                "max_points": optional_max,
+                "show_percentage": optional_max > 0,
+                "label": None if optional_max else "Тренировка",
+            },
+        },
+    }
+
+
 @transaction.atomic
-def issue(*, actor, template_id, student_ids, attempt_limit, pages_required, due_on, request_id):
+def issue(
+    *, actor, template_id, student_ids, attempt_limit, pages_required, due_on, request_id,
+    expected_version=_VERSION_NOT_PROVIDED,
+):
     """Issue a personal template; return only assignment IDs in recipient-ID order."""
     action = AccessAction.MANAGE_STUDENTS
     teacher = require_access_for_update(actor, action).user
@@ -52,7 +84,10 @@ def issue(*, actor, template_id, student_ids, attempt_limit, pages_required, due
     if not created:
         return _issue_result(operation, student_ids)
 
+    # The version is a precondition for a new issue, not part of replay identity.
     snapshot = get_issue_snapshot(actor=teacher, template_id=template_id)
+    if expected_version is not _VERSION_NOT_PROVIDED:
+        require_issue_version(actor_id=teacher.pk, snapshot=snapshot, expected_version=expected_version)
     issued_at = timezone.now()
     if due_on is not None and due_on < issued_at.astimezone(MOSCOW).date():
         raise ValidationError({"due_on": "Срок не может быть раньше сегодняшней даты по Москве."})
