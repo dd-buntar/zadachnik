@@ -4,5 +4,6 @@
   <section class="card">
     <h1>Кабинет ученика</h1>
     <p>{{ student.user.first_name }} {{ student.initial }}. · {{ student.grade }} класс · {{ student.direction }}</p>
+    <a class="button" href="{% url 'work:student_assignment_list' %}">Мои работы</a>
   </section>
 {% endblock %}

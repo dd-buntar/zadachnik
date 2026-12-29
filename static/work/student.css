@@ -1,0 +1,33 @@
+.student-work { margin-block: 1rem; }
+.student-work h2 { margin-top: 0; }
+.student-progress, .student-numbers, .student-actions, .student-pairs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+.student-numbers button { min-width: 2.75rem; }
+.student-numbers [aria-current="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
+.student-numbers [data-state="correct"] { background: #d7f0dd; color: #174928; }
+.student-numbers [data-state="exhausted"] { background: #f9dfdc; color: #6d221e; }
+.student-numbers [data-state="skipped"] { background: #f8edc8; color: #58440e; }
+.student-hint { margin-block: 1rem; }
+.student-hint summary { cursor: pointer; }
+.student-answer {
+  min-width: 0;
+  margin: 1rem 0 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.student-answer label { display: block; margin-bottom: .35rem; }
+.student-answer input, .student-answer select {
+  width: min(100%, 19rem);
+  padding: .55rem .65rem;
+  font-size: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.student-pairs > div { flex: 1 1 9rem; }
+.student-solve [hidden] { display: none; }
+.student-solve [data-notice]:empty, .student-solve [data-result]:empty { display: none; }

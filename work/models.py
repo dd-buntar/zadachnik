@@ -8,6 +8,8 @@ from bank.validators import ID_PATTERN
 class Operation(models.Model):
     class Kind(models.TextChoices):
         ISSUE = "issue", "Выдача"
+        CHECK_ANSWER = "check_answer", "Проверка ответа"
+        SAVE_DRAFT = "save_draft", "Сохранение черновика"
 
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     kind = models.TextField(choices=Kind.choices)
@@ -21,7 +23,8 @@ class Operation(models.Model):
                 fields=["actor", "kind", "request_id"], name="work_operation_unique_request",
             ),
             models.CheckConstraint(
-                condition=models.Q(kind__in=["issue"]), name="work_operation_kind_valid",
+                condition=models.Q(kind__in=["issue", "check_answer", "save_draft"]),
+                name="work_operation_kind_valid",
             ),
         ]
 
@@ -170,4 +173,18 @@ class Answer(models.Model):
             models.CheckConstraint(
                 condition=models.Q(version__gte=0), name="work_answer_version_nonnegative",
             ),
+        ]
+
+
+class Attempt(models.Model):
+    answer = models.ForeignKey(Answer, on_delete=models.PROTECT)
+    ordinal = models.IntegerField()
+    operation = models.ForeignKey(Operation, on_delete=models.PROTECT)
+    correct = models.BooleanField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["answer", "ordinal"], name="work_attempt_unique_ordinal"),
+            models.UniqueConstraint(fields=["answer", "operation"], name="work_attempt_unique_operation"),
+            models.CheckConstraint(condition=models.Q(ordinal__gte=1), name="work_attempt_ordinal_positive"),
         ]

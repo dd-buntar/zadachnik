@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Мои работы — Задачник.{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'work/student.css' %}">{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет ученика"><a href="{% url 'accounts:student_home' %}">Кабинет ученика</a></nav>
+  <h1>Мои работы</h1>
+  {% for work in assignments %}
+    <article class="card student-work">
+      <h2>{{ work.title }}</h2>
+      <p>{{ work.status_label }}{% if work.due_on %} · Срок: {{ work.due_on|date:"d.m.Y" }}{% endif %}</p>
+      {% if work.progress %}
+        <p>Завершено: {{ work.progress.completed }} из {{ work.progress.total }} · Верно: {{ work.progress.correct }}</p>
+      {% endif %}
+      {% if work.blocked %}
+        <p>{{ work.blocked }}</p>
+      {% elif work.can_solve %}
+        {% if work.status == "issued" %}
+          <form method="post" action="{% url 'work:student_assignment_open' work.id %}">
+            {% csrf_token %}
+            <button type="submit" class="button">Открыть</button>
+          </form>
+        {% else %}
+          <a class="button" href="{% url 'work:student_assignment' work.id %}">Продолжить</a>
+        {% endif %}
+      {% endif %}
+    </article>
+  {% empty %}
+    <p>У вас пока нет выданных работ.</p>
+  {% endfor %}
+{% endblock %}

@@ -37,5 +37,11 @@ def require_issue_version(*, actor_id, snapshot, expected_version):
     return require_version(actor_id=actor_id, snapshot=snapshot, expected_version=expected_version)
 
 
+def normalize_numeric_key(value):
+    from .validators import normalize_numeric_key as normalize
+
+    return normalize(value)
+
+
 # Preserve the existing wildcard exports for write operations.
 __all__ = ["create_task", "update_task", "delete_task"]

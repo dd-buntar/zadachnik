@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% load static bank_display %}
+{% block title %}{{ assignment.title }} — Задачник.{% endblock %}
+{% block extra_head %}
+  {% include "bank/display/assets.html" %}
+  <link rel="stylesheet" href="{% static 'work/student.css' %}">
+  {% if state %}<script defer src="{% static 'work/student.js' %}"></script>{% endif %}
+{% endblock %}
+{% block content %}
+  <nav aria-label="Кабинет ученика"><a href="{% url 'work:student_assignment_list' %}">Мои работы</a></nav>
+  <h1>{{ assignment.title }}</h1>
+  <p>{{ assignment.status_label }}{% if assignment.due_on %} · Срок: {{ assignment.due_on|date:"d.m.Y" }}{% endif %}</p>
+  {% if assignment.blocked %}
+    <p class="card">{{ assignment.blocked }}</p>
+  {% elif error %}
+    <p class="card">{{ error }}</p>
+  {% elif assignment.can_solve and not state %}
+    <form method="post" action="{% url 'work:student_assignment_open' assignment.id %}">
+      {% csrf_token %}
+      <button type="submit" class="button">Открыть</button>
+    </form>
+  {% elif state %}
+    <section class="student-solve" data-stage="{{ state.stage_number }}">
+      {% csrf_token %}
+      <p class="student-progress" aria-live="polite">
+        <span>Завершено: <strong data-completed>{{ state.progress.completed }}</strong> из {{ state.progress.total }}</span>
+        <span>Верно: <strong data-correct>{{ state.progress.correct }}</strong> из {{ state.progress.total }}</span>
+      </p>
+      <nav class="student-numbers" aria-label="Номера работы">
+        {% for panel in panels %}
+          <button type="button" class="button button-secondary" data-number="{{ panel.position }}"
+                  data-state="{{ panel.state }}" aria-controls="number-{{ panel.position }}"
+                  aria-current="{% if forloop.first %}true{% else %}false{% endif %}"
+                  aria-label="Номер {{ panel.position }}: {{ panel.state_label }}">{{ panel.position }}</button>
+        {% endfor %}
+      </nav>
+      <noscript><p>Для ввода и сохранения ответов включите JavaScript.</p></noscript>
+      {% for panel in panels %}
+        <article class="card student-work" id="number-{{ panel.position }}" data-panel="{{ panel.position }}"
+                 data-kind="{{ panel.kind }}" data-state="{{ panel.state }}" data-version="{{ panel.version }}"
+                 data-url="{% url 'work:student_answer_action' assignment.id panel.position %}"
+                 {% if not forloop.first %}hidden{% endif %}>
+          <h2>Номер {{ panel.position }}</h2>
+          {% include "bank/display/_task_content.html" with card=panel.display heading="h3" lazy_images=True only %}
+          {% if panel.hint %}
+            <details class="student-hint">
+              <summary>Подсказка</summary>
+              {% render_blocks panel.hint panel.display.images True %}
+            </details>
+          {% endif %}
+          <fieldset class="student-answer" disabled>
+            <legend>Ваш ответ</legend>
+            {% if panel.kind == "number" %}
+              <label for="answer-{{ panel.position }}">Число (дробная часть через запятую)</label>
+              <input id="answer-{{ panel.position }}" type="text" inputmode="decimal" autocomplete="off"
+                     data-input value="{{ panel.value|default_if_none:'' }}">
+            {% elif panel.kind == "choice" %}
+              <label for="answer-{{ panel.position }}">Выберите один вариант</label>
+              <select id="answer-{{ panel.position }}" data-input>
+                <option value="">Не выбрано</option>
+                {% for option in panel.options %}
+                  <option value="{{ option.id }}"{% if option.selected %} selected{% endif %}>Вариант {{ option.number }}</option>
+                {% endfor %}
+              </select>
+            {% else %}
+              <div class="student-pairs">
+                {% for pair in panel.pairs %}
+                  <div>
+                    <label for="answer-{{ panel.position }}-{{ pair.id }}">Элемент {{ pair.marker }}</label>
+                    <select id="answer-{{ panel.position }}-{{ pair.id }}" data-input="{{ pair.id }}">
+                      <option value="">Не выбрано</option>
+                      {% for option in pair.options %}
+                        <option value="{{ option.id }}"{% if option.selected %} selected{% endif %}>Вариант {{ option.number }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </fieldset>
+          <p>Попыток использовано: <strong data-attempts>{{ panel.attempts_used }}</strong>{% if state.attempt_limit %} из {{ state.attempt_limit }}{% else %} · без ограничений{% endif %}</p>
+          <p data-result aria-live="polite">{% if panel.state == "correct" %}Верно{% elif panel.state == "exhausted" %}Неверно. Попытки исчерпаны.{% elif panel.state == "skipped" %}Пропущен{% elif panel.attempts_used %}Неверно{% endif %}</p>
+          <div class="student-actions">
+            <button type="button" class="button" data-action="check" hidden>Проверить</button>
+            <button type="button" class="button button-secondary" data-action="skip" hidden>Пропустить</button>
+            <button type="button" class="button button-secondary" data-action="unskip" hidden>Отменить пропуск</button>
+            <button type="button" class="button button-secondary" data-retry hidden>Повторить запрос</button>
+            <a href="{% url 'work:student_assignment' assignment.id %}" data-reload hidden>Загрузить данные сервера (сбросит местный ввод)</a>
+          </div>
+          <p data-notice role="status"></p>
+        </article>
+      {% empty %}
+        <p>На текущем этапе нет доступных номеров.</p>
+      {% endfor %}
+    </section>
+  {% else %}
+    <p>Работа сейчас недоступна для решения.</p>
+  {% endif %}
+{% endblock %}
