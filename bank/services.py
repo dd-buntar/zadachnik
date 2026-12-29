@@ -1,14 +1,14 @@
 from collections.abc import Mapping
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Q
 
 from .edit_state import require_task_edit_token, require_template_edit_token, template_edit_token
 
 from accounts import AccessDenied, AccessReason, require_access_for_update
 
-from .asset_files import _remove_failed_uploads, _store_images
+from .asset_files import _remove_failed_uploads, _store_images, open_asset
 from .models import Asset, Task, TaskAsset, Template, TemplateItem, Topic
 from .validators import (
     ID_PATTERN,
@@ -269,11 +269,14 @@ def _validate_template(title, description, direction, kind, task_ids):
         raise ValidationError(errors)
 
 
-def _lock_template_tasks(teacher, task_ids):
-    available = Task.objects.select_for_update().filter(
+def _template_tasks_for_update(teacher, task_ids):
+    return Task.objects.select_for_update().filter(
         Q(owner__isnull=True) | Q(owner_id=teacher.pk), pk__in=task_ids,
-    )
-    locked_ids = list(available.order_by("pk").values_list("pk", flat=True))
+    ).order_by("pk")
+
+
+def _lock_template_tasks(teacher, task_ids):
+    locked_ids = list(_template_tasks_for_update(teacher, task_ids).values_list("pk", flat=True))
     if len(locked_ids) != len(task_ids):
         raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
 
@@ -324,6 +327,97 @@ def get_template(*, actor, template_id, include_edit_token=False):
     if include_edit_token:
         result["edit_token"] = template_edit_token(template, items)
     return result
+
+
+def get_issue_snapshot(*, actor, template_id):
+    """Prepare a server-only snapshot; persist it before the caller's transaction ends."""
+    if not connection.in_atomic_block:
+        raise RuntimeError("Для снимка выдачи требуется внешняя транзакция.")
+
+    context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    template = _owned_template(context.user, template_id).select_for_update().first()
+    if template is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+    items = list(template.items.select_for_update().order_by("position"))
+    task_ids = [item.task_id for item in items]
+    _validate_template(template.title, template.description, template.direction, template.kind, task_ids)
+    tasks = {task.pk: task for task in _template_tasks_for_update(context.user, task_ids)}
+    if len(tasks) != len(task_ids):
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+    # Keep names and files stable without blocking other inserts that only reference them.
+    topic_ids = {task.topic_id for task in tasks.values()}
+    topics = dict(
+        Topic.objects.select_for_update(no_key=True).filter(pk__in=topic_ids)
+        .order_by("pk").values_list("pk", "name")
+    )
+    attachments = {task_id: {} for task_id in task_ids}
+    links = TaskAsset.objects.select_for_update().filter(task_id__in=task_ids).order_by("pk")
+    asset_ids = set()
+    for link in links:
+        attachments[link.task_id][link.slot] = link.asset_id
+        asset_ids.add(link.asset_id)
+    assets = Asset.objects.select_for_update(no_key=True).filter(pk__in=asset_ids).order_by("pk")
+    for asset in assets:
+        _check_issue_file(asset)
+
+    header = {
+        "version": 1,
+        "title": template.title,
+        "description": template.description,
+        "direction": template.direction,
+        "kind": template.kind,
+    }
+    used_topics = {}
+    numbers = []
+    for item in items:
+        task = tasks[item.task_id]
+        topic_name = topics[task.topic_id]
+        used_topics[task.topic_id] = {"id": task.topic_id, "name": topic_name}
+        numbers.append(_issue_item(item.position, task, topic_name, attachments[task.pk]))
+    header["topics"] = list(used_topics.values())
+    return {"template_id": template.pk, "header": header, "items": numbers}
+
+
+def _check_issue_file(asset):
+    try:
+        with open_asset(asset) as file:
+            if file.read(1):
+                return
+    except OSError:
+        pass
+    raise ValidationError({"assets": "Файл иллюстрации недоступен."})
+
+
+def _issue_item(position, task, topic_name, attachments):
+    try:
+        metadata = validate_task_metadata(
+            kind=task.kind, grade=task.grade, source=task.source,
+            difficulty=task.difficulty, max_points=task.max_points,
+        )
+        card = validate_task_definition(kind=task.kind, content=task.content, key=task.key)
+    except ValidationError:
+        raise ValidationError({"task_ids": "Карточка не прошла проверку перед выдачей."}) from None
+    if attachments.keys() != card.image_slots:
+        raise ValidationError({"assets": "Иллюстрации не соответствуют содержимому карточки."})
+    return {
+        "position": position,
+        "task_id": task.pk,
+        "topic_id": task.topic_id,
+        "kind": task.kind,
+        "max_points": task.max_points,
+        "snapshot": {
+            "content": card.content,
+            "grade": task.grade,
+            "exam": task.exam.value,
+            "source": metadata.source,
+            "difficulty": task.difficulty,
+            "topic_name": topic_name,
+        },
+        "key": card.key,
+        "assets": attachments,
+    }
 
 
 @transaction.atomic

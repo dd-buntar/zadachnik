@@ -19,4 +19,11 @@ def delete_task(**kwargs):
     return delete(**kwargs)
 
 
+def get_issue_snapshot(*, actor, template_id):
+    from .services import get_issue_snapshot as snapshot
+
+    return snapshot(actor=actor, template_id=template_id)
+
+
+# Preserve the existing wildcard exports for write operations.
 __all__ = ["create_task", "update_task", "delete_task"]
