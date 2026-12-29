@@ -41,7 +41,7 @@ class Topic(models.Model):
 
 
 def _deny_direct_write(*args, **kwargs):
-    raise NotSupportedError("Изменяйте карточку и иллюстрации через сервисы банка.")
+    raise NotSupportedError("Изменяйте учебные материалы через сервисы банка.")
 
 
 class _BankQuerySet(models.QuerySet):
@@ -241,3 +241,57 @@ class TaskAsset(models.Model):
 
     def _unlink(self):
         super().delete()
+
+
+class Template(models.Model):
+    class Kind(models.TextChoices):
+        THEMATIC = "thematic", "Тематическая работа"
+        REVISION = "revision", "Повторение"
+        EXAM_VARIANT = "exam_variant", "Экзаменационный вариант"
+        MIXED = "mixed", "Смешанная работа"
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="owned_templates",
+        null=True,
+        blank=True,
+        verbose_name="владелец",
+    )
+    title = models.TextField("название")
+    description = models.TextField("описание", blank=True)
+    direction = models.CharField("направление", max_length=3, choices=Task.Exam.choices)
+    kind = models.CharField("вид работы", max_length=16, choices=Kind.choices)
+
+    objects = _BankQuerySet.as_manager()
+    save = _deny_direct_write
+
+    class Meta:
+        base_manager_name = "objects"
+
+    def _insert(self):
+        super().save(force_insert=True)
+
+
+class TemplateItem(models.Model):
+    template = models.ForeignKey(
+        Template, on_delete=models.CASCADE, related_name="items", verbose_name="шаблон",
+    )
+    task = models.ForeignKey(
+        Task, on_delete=models.PROTECT, related_name="template_items", verbose_name="задание",
+    )
+    position = models.IntegerField("позиция")
+
+    objects = _BankQuerySet.as_manager()
+    save = delete = _deny_direct_write
+
+    class Meta:
+        base_manager_name = "objects"
+        constraints = [
+            models.UniqueConstraint(fields=["template", "task"], name="bank_templateitem_unique_task"),
+            models.UniqueConstraint(fields=["template", "position"], name="bank_templateitem_unique_position"),
+            models.CheckConstraint(condition=models.Q(position__gte=1), name="bank_templateitem_position_positive"),
+        ]
+
+    def _insert(self):
+        super().save(force_insert=True)

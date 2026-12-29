@@ -9,7 +9,7 @@ from .edit_state import require_task_edit_token
 from accounts import AccessDenied, AccessReason, require_access_for_update
 
 from .asset_files import _remove_failed_uploads, _store_images
-from .models import Asset, Task, TaskAsset, Topic
+from .models import Asset, Task, TaskAsset, Template, TemplateItem, Topic
 from .validators import (
     ID_PATTERN,
     validate_task_definition,
@@ -228,3 +228,71 @@ def delete_task(*, actor, task_id):
     with transaction.atomic():
         task = _lock_task(_lock_actor(actor), task_id)
         return task._delete_card()
+
+
+def _is_object_id(value):
+    return type(value) is int and 0 < value <= 2**63 - 1
+
+
+@transaction.atomic
+def create_template(*, actor, title, description, direction, kind, task_ids):
+    """Создать личный шаблон и вернуть его ID; task_ids задаёт порядок."""
+    context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    errors = {}
+    if not isinstance(title, str) or not title.strip():
+        errors["title"] = "Укажите название работы."
+    if not isinstance(description, str):
+        errors["description"] = "Описание должно быть строкой."
+    if direction not in Task.Exam.values:
+        errors["direction"] = "Укажите допустимое направление."
+    if kind not in Template.Kind.values:
+        errors["kind"] = "Укажите допустимый вид работы."
+    if not isinstance(task_ids, (list, tuple)) or not task_ids:
+        errors["task_ids"] = "Добавьте хотя бы одно задание."
+    elif not all(_is_object_id(task_id) for task_id in task_ids):
+        errors["task_ids"] = "Укажите допустимые идентификаторы заданий."
+    elif len(set(task_ids)) != len(task_ids):
+        errors["task_ids"] = "Задание нельзя добавить в шаблон дважды."
+    if errors:
+        raise ValidationError(errors)
+
+    available = Task.objects.select_for_update().filter(
+        Q(owner__isnull=True) | Q(owner_id=context.user.pk), pk__in=task_ids,
+    )
+    locked_ids = list(available.order_by("pk").values_list("pk", flat=True))
+    if len(locked_ids) != len(task_ids):
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+    template = Template(
+        owner=context.user, title=title.strip(), description=description,
+        direction=direction, kind=kind,
+    )
+    template._insert()
+    for position, task_id in enumerate(task_ids, start=1):
+        TemplateItem(template=template, task_id=task_id, position=position)._insert()
+    return template.pk
+
+
+@transaction.atomic
+def get_template(*, actor, template_id):
+    """Вернуть реквизиты и упорядоченные ссылки на задания личного шаблона."""
+    context = require_access_for_update(actor, PRIVATE_TASK_ACTION)
+    if not _is_object_id(template_id):
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+    template = Template.objects.filter(pk=template_id, owner_id=context.user.pk).values(
+        "id", "title", "description", "direction", "kind",
+    ).first()
+    if template is None:
+        raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+
+    items = list(TemplateItem.objects.filter(template_id=template_id).order_by("position").values(
+        "position", "task_id", "task__owner_id", "task__topic_id", "task__topic__name",
+    ))
+    topics = {}
+    for item in items:
+        if item.pop("task__owner_id") not in (None, context.user.pk):
+            raise AccessDenied(AccessReason.OBJECT_NOT_FOUND)
+        topic_id = item.pop("task__topic_id")
+        topic_name = item.pop("task__topic__name")
+        topics[topic_id] = {"id": topic_id, "name": topic_name}
+    return {**template, "items": items, "topics": list(topics.values())}
